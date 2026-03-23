@@ -1,0 +1,212 @@
+use crate::board::*;
+
+/// Result of checking victory
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Victory {
+    None,
+    Win(Cell),
+}
+
+/// Check if there is a line of 5+ starting at (x,y) in direction (dx,dy) for player
+fn check_line(board: &Board, x: i32, y: i32, dx: i32, dy: i32, player: Cell) -> bool {
+    if !Board::check_bounds(x, y, dx, dy, WIN_LINE as i32) {
+        return false;
+    }
+    for i in 0..WIN_LINE as i32 {
+        if board.cells[(y + i * dy) as usize][(x + i * dx) as usize] != player {
+            return false;
+        }
+    }
+    true
+}
+
+/// Check victory conditions on the board.
+pub fn check_victory(board: &Board) -> Victory {
+    // Win by captures
+    if board.black_captures >= 5 {
+        return Victory::Win(Cell::Black);
+    }
+    if board.white_captures >= 5 {
+        return Victory::Win(Cell::White);
+    }
+
+    let last_player = board.turn.opponent();
+    let prev_player = board.turn;
+
+    for &player in &[prev_player, last_player] {
+        for y in 0..BOARD_SIZE as i32 {
+            for x in 0..BOARD_SIZE as i32 {
+                for &(dx, dy) in &DIRECTIONS {
+                    if check_line(board, x, y, dx, dy, player) {
+                        if player == last_player {
+                            // Check if the line can be broken by capture
+                            let mut can_break = false;
+                            for i in 0..WIN_LINE as i32 {
+                                let sx = (x + dx * i) as usize;
+                                let sy = (y + dy * i) as usize;
+                                if board.is_capturable(sx, sy) {
+                                    let mut test_board = board.clone();
+                                    test_board.cells[sy][sx] = Cell::Empty;
+                                    if check_victory_simple(&test_board) == Victory::None {
+                                        can_break = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if can_break {
+                                return Victory::None;
+                            }
+                        }
+                        return Victory::Win(player);
+                    }
+                }
+            }
+        }
+    }
+    Victory::None
+}
+
+/// Simple victory check (no endgame capture rule, used for recursion guard)
+fn check_victory_simple(board: &Board) -> Victory {
+    if board.black_captures >= 5 {
+        return Victory::Win(Cell::Black);
+    }
+    if board.white_captures >= 5 {
+        return Victory::Win(Cell::White);
+    }
+    for y in 0..BOARD_SIZE as i32 {
+        for x in 0..BOARD_SIZE as i32 {
+            let cell = board.cells[y as usize][x as usize];
+            if cell == Cell::Empty {
+                continue;
+            }
+            for &(dx, dy) in &DIRECTIONS {
+                if check_line(board, x, y, dx, dy, cell) {
+                    return Victory::Win(cell);
+                }
+            }
+        }
+    }
+    Victory::None
+}
+
+/// Check if there's a free-three pattern starting at (x,y) in direction (dx,dy)
+fn is_free_three(board: &Board, x: i32, y: i32, dx: i32, dy: i32, player: Cell) -> bool {
+    for pattern in &FREE_THREES {
+        if !Board::check_bounds(x, y, dx, dy, pattern.len() as i32) {
+            continue;
+        }
+        let mut matched = true;
+        for (i, &p) in pattern.iter().enumerate() {
+            let nx = x + dx * i as i32;
+            let ny = y + dy * i as i32;
+            let expected = if p != 0 { player } else { Cell::Empty };
+            if board.cells[ny as usize][nx as usize] != expected {
+                matched = false;
+                break;
+            }
+        }
+        if matched {
+            return true;
+        }
+    }
+    false
+}
+
+/// Check if placing a stone at (x,y) creates a double-three (forbidden move)
+pub fn is_double_three_move(board: &Board, x: usize, y: usize, player: Cell) -> bool {
+    let xi = x as i32;
+    let yi = y as i32;
+    let mut free_three_count = 0;
+
+    // Horizontal
+    for col in (xi - 5).max(0)..=xi {
+        if is_free_three(board, col, yi, 1, 0, player) {
+            free_three_count += 1;
+            break;
+        }
+    }
+
+    // Vertical
+    for row in (yi - 5).max(0)..=yi {
+        if is_free_three(board, xi, row, 0, 1, player) {
+            free_three_count += 1;
+            break;
+        }
+    }
+
+    // Diagonal \ (col and row increase together)
+    for offset in 0..6 {
+        let col = xi - 5 + offset;
+        let row = yi - 5 + offset;
+        if col < 0 || row < 0 {
+            continue;
+        }
+        if is_free_three(board, col, row, 1, 1, player) {
+            free_three_count += 1;
+            break;
+        }
+    }
+
+    // Anti-diagonal / (col increases, row decreases)
+    for offset in 0..6 {
+        let col = xi - 5 + offset;
+        let row = yi + 5 - offset;
+        if col < 0 || row < 0 || row >= BOARD_SIZE as i32 {
+            continue;
+        }
+        if is_free_three(board, col, row, 1, -1, player) {
+            free_three_count += 1;
+            break;
+        }
+    }
+
+    free_three_count > 1
+}
+
+/// Check if a move is valid (not double-three, unless it captures)
+pub fn is_valid_move(board: &Board, x: usize, y: usize, player: Cell) -> bool {
+    if x >= BOARD_SIZE || y >= BOARD_SIZE {
+        return false;
+    }
+    if board.cells[y][x] != Cell::Empty {
+        return false;
+    }
+
+    // Temporarily place the stone to check double-three
+    let mut test_board = board.clone();
+    test_board.cells[y][x] = player;
+
+    // Check if this move performs captures (exception to double-three)
+    let captures = test_board.find_captures_at(x, y, player);
+    if !captures.is_empty() {
+        return true;
+    }
+
+    !is_double_three_move(&test_board, x, y, player)
+}
+
+/// Quick check for victory in AI context (no endgame capture rule for speed)
+pub fn check_victory_fast(board: &Board) -> Victory {
+    if board.black_captures >= 5 {
+        return Victory::Win(Cell::Black);
+    }
+    if board.white_captures >= 5 {
+        return Victory::Win(Cell::White);
+    }
+
+    for y in 0..BOARD_SIZE as i32 {
+        for x in 0..BOARD_SIZE as i32 {
+            let cell = board.cells[y as usize][x as usize];
+            if cell == Cell::Empty {
+                continue;
+            }
+            for &(dx, dy) in &DIRECTIONS {
+                if check_line(board, x, y, dx, dy, cell) {
+                    return Victory::Win(cell);
+                }
+            }
+        }
+    }
+    Victory::None
+}

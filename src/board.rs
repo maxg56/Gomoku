@@ -1,0 +1,337 @@
+use rand::Rng;
+
+pub const BOARD_SIZE: usize = 19;
+pub const WIN_LINE: usize = 5;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum Cell {
+    Empty,
+    Black,
+    White,
+}
+
+impl Cell {
+    pub fn opponent(self) -> Cell {
+        match self {
+            Cell::Black => Cell::White,
+            Cell::White => Cell::Black,
+            Cell::Empty => Cell::Empty,
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Cell::Empty => 0,
+            Cell::Black => 1,
+            Cell::White => 2,
+        }
+    }
+}
+
+/// The 4 main directions (we check both signs for each)
+pub const DIRECTIONS: [(i32, i32); 4] = [
+    (1, 0),  // Horizontal
+    (0, 1),  // Vertical
+    (1, 1),  // Diagonal \
+    (1, -1), // Anti-diagonal /
+];
+
+/// Free-three patterns (6-cell windows): 1 = player stone, 0 = empty
+pub const FREE_THREES: [[u8; 6]; 4] = [
+    [0, 0, 1, 1, 1, 0],
+    [0, 1, 1, 1, 0, 0],
+    [0, 1, 0, 1, 1, 0],
+    [0, 1, 1, 0, 1, 0],
+];
+
+/// Zobrist hashing table (lazily initialized, thread-safe)
+use std::sync::OnceLock;
+
+static ZOBRIST_TABLE: OnceLock<Box<[[[u64; 3]; BOARD_SIZE]; BOARD_SIZE]>> = OnceLock::new();
+
+fn get_zobrist_table() -> &'static [[[u64; 3]; BOARD_SIZE]; BOARD_SIZE] {
+    ZOBRIST_TABLE.get_or_init(|| {
+        let mut rng = rand::thread_rng();
+        let mut table = Box::new([[[0u64; 3]; BOARD_SIZE]; BOARD_SIZE]);
+        for x in 0..BOARD_SIZE {
+            for y in 0..BOARD_SIZE {
+                for c in 0..3 {
+                    table[x][y][c] = rng.gen();
+                }
+            }
+        }
+        table
+    })
+}
+
+/// Data needed to undo a move
+#[derive(Clone)]
+pub struct MoveUndo {
+    pub x: usize,
+    pub y: usize,
+    pub player: Cell,
+    pub captured: Vec<(usize, usize, Cell)>, // (x, y, original_cell)
+    pub old_black_captures: u8,
+    pub old_white_captures: u8,
+    pub old_hash: u64,
+}
+
+#[derive(Clone)]
+pub struct Board {
+    pub cells: [[Cell; BOARD_SIZE]; BOARD_SIZE],
+    pub black_captures: u8, // number of pairs captured by Black
+    pub white_captures: u8,
+    pub turn: Cell,
+    pub zobrist_hash: u64,
+    pub move_count: u32,
+    pub last_move: Option<(usize, usize)>,
+}
+
+impl Board {
+    pub fn new() -> Self {
+        let mut board = Board {
+            cells: [[Cell::Empty; BOARD_SIZE]; BOARD_SIZE],
+            black_captures: 0,
+            white_captures: 0,
+            turn: Cell::Black,
+            zobrist_hash: 0,
+            move_count: 0,
+            last_move: None,
+        };
+        // Initialize Zobrist hash (all empty, hash = 0)
+        let _ = get_zobrist_table();
+        board.recompute_hash();
+        board
+    }
+
+    fn recompute_hash(&mut self) {
+        let table = get_zobrist_table();
+        self.zobrist_hash = 0;
+        for x in 0..BOARD_SIZE {
+            for y in 0..BOARD_SIZE {
+                let c = self.cells[y][x];
+                if c != Cell::Empty {
+                    self.zobrist_hash ^= table[x][y][c.index()];
+                }
+            }
+        }
+    }
+
+    pub fn in_bounds(x: i32, y: i32) -> bool {
+        x >= 0 && x < BOARD_SIZE as i32 && y >= 0 && y < BOARD_SIZE as i32
+    }
+
+    pub fn get(&self, x: i32, y: i32) -> Cell {
+        if Self::in_bounds(x, y) {
+            self.cells[y as usize][x as usize]
+        } else {
+            Cell::Empty // out of bounds treated as empty for safety
+        }
+    }
+
+    /// Check bounds for a line of `length` cells starting at (x,y) in direction (dx,dy)
+    pub fn check_bounds(x: i32, y: i32, dx: i32, dy: i32, length: i32) -> bool {
+        let ex = x + dx * (length - 1);
+        let ey = y + dy * (length - 1);
+        Self::in_bounds(x, y) && Self::in_bounds(ex, ey)
+    }
+
+    /// Find all captures when placing `player` at (x,y) - public version
+    pub fn find_captures_at(&self, x: usize, y: usize, player: Cell) -> Vec<(usize, usize)> {
+        self.find_captures(x, y, player)
+    }
+
+    /// Find all captures when placing `player` at (x,y)
+    /// Returns list of (cx, cy) positions that get captured
+    fn find_captures(&self, x: usize, y: usize, player: Cell) -> Vec<(usize, usize)> {
+        let opponent = player.opponent();
+        let mut captures = Vec::new();
+        let xi = x as i32;
+        let yi = y as i32;
+
+        for &(dx, dy) in &DIRECTIONS {
+            for &sign in &[1i32, -1] {
+                let ddx = dx * sign;
+                let ddy = dy * sign;
+                let x1 = xi + ddx;
+                let y1 = yi + ddy;
+                let x2 = xi + 2 * ddx;
+                let y2 = yi + 2 * ddy;
+                let x3 = xi + 3 * ddx;
+                let y3 = yi + 3 * ddy;
+
+                if !Self::in_bounds(x1, y1) || !Self::in_bounds(x2, y2) || !Self::in_bounds(x3, y3)
+                {
+                    continue;
+                }
+
+                if self.cells[y1 as usize][x1 as usize] == opponent
+                    && self.cells[y2 as usize][x2 as usize] == opponent
+                    && self.cells[y3 as usize][x3 as usize] == player
+                {
+                    captures.push((x1 as usize, y1 as usize));
+                    captures.push((x2 as usize, y2 as usize));
+                }
+            }
+        }
+        captures
+    }
+
+    /// Place a stone and perform captures. Returns undo data.
+    pub fn make_move(&mut self, x: usize, y: usize, player: Cell) -> MoveUndo {
+        let table = get_zobrist_table();
+        let undo = MoveUndo {
+            x,
+            y,
+            player,
+            captured: Vec::new(),
+            old_black_captures: self.black_captures,
+            old_white_captures: self.white_captures,
+            old_hash: self.zobrist_hash,
+        };
+
+        // Place stone
+        self.cells[y][x] = player;
+        self.zobrist_hash ^= table[x][y][player.index()];
+
+        // Find and apply captures
+        let captured_positions = self.find_captures(x, y, player);
+        let mut undo = undo;
+        for &(cx, cy) in &captured_positions {
+            let captured_cell = self.cells[cy][cx];
+            undo.captured.push((cx, cy, captured_cell));
+            self.zobrist_hash ^= table[cx][cy][captured_cell.index()];
+            self.cells[cy][cx] = Cell::Empty;
+        }
+
+        // Update capture counts
+        let pairs = captured_positions.len() / 2;
+        match player {
+            Cell::Black => self.black_captures += pairs as u8,
+            Cell::White => self.white_captures += pairs as u8,
+            _ => {}
+        }
+
+        self.move_count += 1;
+        self.last_move = Some((x, y));
+        self.turn = player.opponent();
+
+        undo
+    }
+
+    /// Undo a move
+    pub fn undo_move(&mut self, undo: &MoveUndo) {
+
+        // Restore captured stones
+        for &(cx, cy, cell) in &undo.captured {
+            self.cells[cy][cx] = cell;
+        }
+
+        // Remove placed stone
+        self.cells[undo.y][undo.x] = Cell::Empty;
+
+        // Restore state
+        self.black_captures = undo.old_black_captures;
+        self.white_captures = undo.old_white_captures;
+        self.zobrist_hash = undo.old_hash;
+        self.move_count -= 1;
+        self.turn = undo.player;
+        // Note: last_move not perfectly restored, but not needed for AI search
+    }
+
+    /// Count consecutive stones of `player` starting at (x,y) in direction (dx,dy)
+    pub fn count_consecutive(&self, x: i32, y: i32, dx: i32, dy: i32, player: Cell) -> i32 {
+        let mut count = 0;
+        for i in 0..WIN_LINE as i32 {
+            let nx = x + i * dx;
+            let ny = y + i * dy;
+            if !Self::in_bounds(nx, ny) {
+                break;
+            }
+            if self.cells[ny as usize][nx as usize] == player {
+                count += 1;
+            } else {
+                break;
+            }
+        }
+        count
+    }
+
+    /// Find empty cells within `radius` of any occupied cell
+    pub fn find_nearby_moves(&self, radius: i32) -> Vec<(usize, usize)> {
+        let mut seen = [[false; BOARD_SIZE]; BOARD_SIZE];
+        let mut candidates = Vec::new();
+
+        for y in 0..BOARD_SIZE {
+            for x in 0..BOARD_SIZE {
+                if self.cells[y][x] != Cell::Empty {
+                    for dy in -radius..=radius {
+                        for dx in -radius..=radius {
+                            let nx = x as i32 + dx;
+                            let ny = y as i32 + dy;
+                            if Self::in_bounds(nx, ny) {
+                                let (ux, uy) = (nx as usize, ny as usize);
+                                if self.cells[uy][ux] == Cell::Empty && !seen[uy][ux] {
+                                    seen[uy][ux] = true;
+                                    candidates.push((ux, uy));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if candidates.is_empty() {
+            candidates.push((BOARD_SIZE / 2, BOARD_SIZE / 2));
+        }
+        candidates
+    }
+
+    /// Get the number of captures (pairs) for a player
+    pub fn captures(&self, player: Cell) -> u8 {
+        match player {
+            Cell::Black => self.black_captures,
+            Cell::White => self.white_captures,
+            _ => 0,
+        }
+    }
+
+    /// Check if a stone at (x,y) is capturable by the opponent on the next move
+    pub fn is_capturable(&self, x: usize, y: usize) -> bool {
+        let color = self.cells[y][x];
+        if color == Cell::Empty {
+            return false;
+        }
+        let opp = color.opponent();
+        let xi = x as i32;
+        let yi = y as i32;
+
+        for &(dx, dy) in &DIRECTIONS {
+            for &sign in &[1i32, -1] {
+                let ddx = dx * sign;
+                let ddy = dy * sign;
+
+                // Need 3 cells ahead and 1 behind
+                if !Self::check_bounds(xi, yi, ddx, ddy, 3)
+                    || !Self::check_bounds(xi, yi, -ddx, -ddy, 2)
+                {
+                    continue;
+                }
+
+                let next = self.get(xi + ddx, yi + ddy);
+                if next == color {
+                    let behind = self.get(xi - ddx, yi - ddy);
+                    let ahead2 = self.get(xi + 2 * ddx, yi + 2 * ddy);
+
+                    if (behind == opp && ahead2 == Cell::Empty)
+                        || (behind == Cell::Empty && ahead2 == opp)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+}
