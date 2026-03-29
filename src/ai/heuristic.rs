@@ -16,14 +16,14 @@ pub fn evaluate_position(board: &Board, player: Cell) -> i32 {
     // Capture bonus
     let capture_bonus = board.captures(player) as i32 * 50;
 
-    // Defense: detect critical opponent threats
+    // Penalty for opponent threats — more opponent threats = worse for player.
     let opponent_threats = detect_critical_threats(board, opponent);
-    let defense_bonus = opponent_threats * 25_000;
+    let defense_penalty = opponent_threats * 25_000;
 
     // Attack potential
     let attack_bonus = calculate_attack_potential(board, player);
 
-    player_score - (opponent_score * 12 / 10) + capture_bonus + defense_bonus + attack_bonus
+    player_score - (opponent_score * 12 / 10) + capture_bonus - defense_penalty + attack_bonus
 }
 
 /// Evaluate all positions for a player

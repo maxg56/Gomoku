@@ -1,10 +1,23 @@
 use std::collections::HashMap;
 
-/// Transposition table entry
+/// Bound type of a transposition table entry produced by alpha-beta pruning.
+///
+/// Alpha-beta does not always yield the exact minimax value:
+/// - **Exact**      — the full window was searched; the stored value is the true minimax value.
+/// - **LowerBound** — a beta cut-off occurred; the real value is ≥ stored value.
+/// - **UpperBound** — no child improved alpha; the real value is ≤ stored value.
+#[derive(Clone, PartialEq)]
+pub enum NodeType {
+    Exact,
+    LowerBound,
+    UpperBound,
+}
+
 #[derive(Clone)]
 pub struct TTEntry {
     pub depth: i32,
     pub value: i32,
+    pub node_type: NodeType,
 }
 
 pub struct TranspositionTable {
@@ -25,17 +38,44 @@ impl TranspositionTable {
         self.hits = 0;
     }
 
-    pub fn lookup(&mut self, hash: u64, depth: i32) -> Option<i32> {
+    /// Look up a position. Returns a usable score only when the bound type
+    /// is compatible with the current (alpha, beta) window.
+    pub fn lookup(&mut self, hash: u64, depth: i32, alpha: i32, beta: i32) -> Option<i32> {
         if let Some(entry) = self.table.get(&hash) {
             if entry.depth >= depth {
-                self.hits += 1;
-                return Some(entry.value);
+                match entry.node_type {
+                    NodeType::Exact => {
+                        self.hits += 1;
+                        return Some(entry.value);
+                    }
+                    NodeType::LowerBound => {
+                        // Value is ≥ entry.value; useful if it causes a beta cut-off.
+                        if entry.value >= beta {
+                            self.hits += 1;
+                            return Some(entry.value);
+                        }
+                    }
+                    NodeType::UpperBound => {
+                        // Value is ≤ entry.value; useful if it causes an alpha cut-off.
+                        if entry.value <= alpha {
+                            self.hits += 1;
+                            return Some(entry.value);
+                        }
+                    }
+                }
             }
         }
         None
     }
 
-    pub fn store(&mut self, hash: u64, depth: i32, value: i32) {
-        self.table.insert(hash, TTEntry { depth, value });
+    /// Store a result. Only replaces an existing entry when the new depth is
+    /// at least as deep (deeper searches are more reliable).
+    pub fn store(&mut self, hash: u64, depth: i32, value: i32, node_type: NodeType) {
+        if let Some(existing) = self.table.get(&hash) {
+            if existing.depth > depth {
+                return;
+            }
+        }
+        self.table.insert(hash, TTEntry { depth, value, node_type });
     }
 }

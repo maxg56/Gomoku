@@ -3,7 +3,7 @@ use std::time::Instant;
 use crate::board::*;
 use crate::rules::{check_victory_fast, Victory};
 use super::heuristic;
-use super::transposition::TranspositionTable;
+use super::transposition::{TranspositionTable, NodeType};
 use super::move_gen::{get_candidate_moves, get_priority_moves, get_tactical_moves};
 
 /// Minimax engine with alpha-beta pruning and iterative deepening.
@@ -59,20 +59,13 @@ impl MinimaxAI {
 
     /// Return the best move for the current player on `board`.
     ///
-    /// Priority moves (immediate wins / blocks) are tried first; if there are
-    /// 3 or fewer of them we search only those, otherwise we fall back to the
-    /// full candidate list.
+    /// `get_priority_moves` already falls back to `get_candidate_moves` when no
+    /// tactical priority exists, so we always use its result directly.
     pub fn get_best_move(&mut self, board: &Board) -> (usize, usize) {
         self.reset_search();
 
         let player = board.turn;
-
-        let priority = get_priority_moves(board, player);
-        let moves = if priority.len() <= 3 && !priority.is_empty() {
-            priority
-        } else {
-            get_candidate_moves(board, player)
-        };
+        let moves = get_priority_moves(board, player);
 
         if moves.is_empty() {
             return (BOARD_SIZE / 2, BOARD_SIZE / 2);
@@ -186,15 +179,22 @@ impl MinimaxAI {
     /// - `ai_player` — the Cell value of the AI (constant throughout a search).
     ///
     /// # Early exits (in order)
-    /// 1. Terminal position (win/loss) — returns ±10 000 ± depth bonus.
-    /// 2. `depth == 0` → delegates to `quiescence_search` to resolve tactics.
-    /// 3. Timeout → static evaluation (best-effort result).
-    /// 4. Transposition table hit with sufficient depth → cached score.
+    /// 1. Timeout → static evaluation (avoids wasted work).
+    /// 2. Terminal position (win/loss) — returns ±10 000 ± depth bonus.
+    /// 3. `depth == 0` → delegates to `quiescence_search`.
+    /// 4. Transposition table hit with sufficient depth and compatible bound → cached score.
     ///
     /// # Alpha-beta pruning
     /// The `alpha`/`beta` bounds are tightened after each child.  When
     /// `beta ≤ alpha` the remaining siblings cannot affect the parent's choice
     /// and the loop breaks (cut-off).
+    ///
+    /// # Transposition table bound types
+    /// After the search the node type is determined by comparing the result
+    /// against the original window:
+    /// - `value >= original_beta`  → LowerBound (beta cut-off occurred).
+    /// - `value <= original_alpha` → UpperBound (no child improved alpha).
+    /// - otherwise                 → Exact.
     fn minimax(
         &mut self,
         board: &Board,
@@ -206,34 +206,40 @@ impl MinimaxAI {
     ) -> i32 {
         self.nodes_evaluated += 1;
 
-        // 1. Terminal check
+        // 1. Timeout — return a static evaluation rather than garbage.
+        if self.is_timeout() {
+            return heuristic::evaluate_position(board, ai_player);
+        }
+
+        // 2. Terminal check
+        // Terminal values must be larger than any heuristic score so the AI
+        // always prefers a forced win over a tactically rich non-terminal position.
         let victory = check_victory_fast(board);
         if victory != Victory::None {
             return match victory {
-                Victory::Win(w) if w == ai_player => 10_000 + depth,
-                Victory::Win(_) => -10_000 - depth,
+                Victory::Win(w) if w == ai_player => 1_000_000 + depth,
+                Victory::Win(_) => -1_000_000 - depth,
                 Victory::None => 0,
             };
         }
 
-        // 2. Horizon / timeout
-        if depth <= 0 || self.is_timeout() {
-            if depth == 0 {
-                return self.quiescence_search(board, alpha, beta, 3, ai_player);
-            }
-            return heuristic::evaluate_position(board, ai_player);
+        // 3. Horizon — delegate to quiescence search
+        if depth <= 0 {
+            return self.quiescence_search(board, alpha, beta, 3, is_maximizing, ai_player);
         }
 
-        // 3. Transposition table lookup
+        // 4. Transposition table lookup
         let hash = board.zobrist_hash;
-        if let Some(cached) = self.tt.lookup(hash, depth) {
+        if let Some(cached) = self.tt.lookup(hash, depth, alpha, beta) {
             return cached;
         }
 
+        let original_alpha = alpha;
+        let original_beta = beta;
         let current_player = if is_maximizing { ai_player } else { ai_player.opponent() };
         let moves = get_candidate_moves(board, current_player);
 
-        // 4. Recursive search with alpha-beta pruning
+        // 5. Recursive search with alpha-beta pruning
         let value = if is_maximizing {
             let mut max_value = i32::MIN;
             for &(x, y) in &moves {
@@ -241,8 +247,12 @@ impl MinimaxAI {
                 let undo = b.make_move(x, y, current_player);
                 let v = self.minimax(&b, depth - 1, alpha, beta, false, ai_player);
                 b.undo_move(&undo);
-                max_value = max_value.max(v);
-                alpha = alpha.max(v);
+                if v > max_value {
+                    max_value = v;
+                }
+                if v > alpha {
+                    alpha = v;
+                }
                 if beta <= alpha {
                     break; // beta cut-off
                 }
@@ -255,8 +265,12 @@ impl MinimaxAI {
                 let undo = b.make_move(x, y, current_player);
                 let v = self.minimax(&b, depth - 1, alpha, beta, true, ai_player);
                 b.undo_move(&undo);
-                min_value = min_value.min(v);
-                beta = beta.min(v);
+                if v < min_value {
+                    min_value = v;
+                }
+                if v < beta {
+                    beta = v;
+                }
                 if beta <= alpha {
                     break; // alpha cut-off
                 }
@@ -264,7 +278,16 @@ impl MinimaxAI {
             min_value
         };
 
-        self.tt.store(hash, depth, value);
+        // 6. Store in transposition table with the correct bound type.
+        let node_type = if value >= original_beta {
+            NodeType::LowerBound
+        } else if value <= original_alpha {
+            NodeType::UpperBound
+        } else {
+            NodeType::Exact
+        };
+        self.tt.store(hash, depth, value, node_type);
+
         value
     }
 
@@ -274,58 +297,95 @@ impl MinimaxAI {
     /// looks good statically may have an immediate losing capture just beyond
     /// the search horizon.
     ///
+    /// Uses the same minimax frame as the main search (not negamax), so that
+    /// `evaluate_position(board, ai_player)` — which is always from the AI's
+    /// perspective — stays consistent with the alpha/beta window passed down
+    /// from the caller.
+    ///
     /// # Algorithm
-    /// 1. Compute `stand_pat` (static evaluation).
-    /// 2. If `stand_pat ≥ beta`, prune immediately (position is already too
-    ///    good for the opponent to allow it).
+    /// 1. Compute `stand_pat` (static evaluation from `ai_player`'s perspective).
+    /// 2. For the maximiser: if `stand_pat >= beta`, prune immediately.
+    ///    For the minimiser: if `stand_pat <= alpha`, prune immediately.
     /// 3. Otherwise explore only *tactical* moves (captures and 4-threats),
     ///    up to 5 candidates and `max_depth` more plies.
-    ///
-    /// Uses a negamax frame (`-quiescence(-beta, -alpha)`) so the caller does
-    /// not need to know which side is moving.
     fn quiescence_search(
         &mut self,
         board: &Board,
         mut alpha: i32,
-        beta: i32,
+        mut beta: i32,
         max_depth: i32,
+        is_maximizing: bool,
         ai_player: Cell,
     ) -> i32 {
         self.nodes_evaluated += 1;
 
         let stand_pat = heuristic::evaluate_position(board, ai_player);
 
-        if stand_pat >= beta {
-            return beta;
-        }
-        if alpha < stand_pat {
-            alpha = stand_pat;
-        }
-
-        if max_depth <= 0 || self.is_timeout() {
+        if self.is_timeout() || max_depth <= 0 {
             return stand_pat;
         }
 
-        let tactical = get_tactical_moves(board, board.turn);
+        // Stand-pat pruning: if the static score is already outside the window,
+        // there is no need to look at tactical moves.
+        if is_maximizing {
+            if stand_pat >= beta {
+                return beta;
+            }
+            if stand_pat > alpha {
+                alpha = stand_pat;
+            }
+        } else {
+            if stand_pat <= alpha {
+                return alpha;
+            }
+            if stand_pat < beta {
+                beta = stand_pat;
+            }
+        }
+
+        let current_player = if is_maximizing { ai_player } else { ai_player.opponent() };
+        let tactical = get_tactical_moves(board, current_player);
+
         if tactical.is_empty() {
             return stand_pat;
         }
 
-        for &(x, y) in tactical.iter().take(5) {
-            let mut b = board.clone();
-            let player = b.turn;
-            let undo = b.make_move(x, y, player);
-            let score = -self.quiescence_search(&b, -beta, -alpha, max_depth - 1, ai_player);
-            b.undo_move(&undo);
-
-            if score >= beta {
-                return beta;
+        if is_maximizing {
+            let mut max_value = stand_pat;
+            for &(x, y) in tactical.iter().take(5) {
+                let mut b = board.clone();
+                let undo = b.make_move(x, y, current_player);
+                let score = self.quiescence_search(&b, alpha, beta, max_depth - 1, false, ai_player);
+                b.undo_move(&undo);
+                if score > max_value {
+                    max_value = score;
+                }
+                if score > alpha {
+                    alpha = score;
+                }
+                if beta <= alpha {
+                    break;
+                }
             }
-            if score > alpha {
-                alpha = score;
+            max_value
+        } else {
+            let mut min_value = stand_pat;
+            for &(x, y) in tactical.iter().take(5) {
+                let mut b = board.clone();
+                let undo = b.make_move(x, y, current_player);
+                let score = self.quiescence_search(&b, alpha, beta, max_depth - 1, true, ai_player);
+                b.undo_move(&undo);
+                if score < min_value {
+                    min_value = score;
+                }
+                if score < beta {
+                    beta = score;
+                }
+                if beta <= alpha {
+                    break;
+                }
             }
+            min_value
         }
-
-        alpha
     }
 }
