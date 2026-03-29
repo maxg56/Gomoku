@@ -74,6 +74,7 @@ pub struct MoveUndo {
     pub old_black_captures: u8,
     pub old_white_captures: u8,
     pub old_hash: u64,
+    pub old_last_move: Option<(usize, usize)>,
 }
 
 #[derive(Clone)]
@@ -188,6 +189,7 @@ impl Board {
             old_black_captures: self.black_captures,
             old_white_captures: self.white_captures,
             old_hash: self.zobrist_hash,
+            old_last_move: self.last_move,
         };
 
         // Place stone
@@ -236,7 +238,7 @@ impl Board {
         self.zobrist_hash = undo.old_hash;
         self.move_count -= 1;
         self.turn = undo.player;
-        // Note: last_move not perfectly restored, but not needed for AI search
+        self.last_move = undo.old_last_move;
     }
 
     /// Count consecutive stones of `player` starting at (x,y) in direction (dx,dy)

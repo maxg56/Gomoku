@@ -30,16 +30,19 @@ pub fn check_victory(board: &Board) -> Victory {
         return Victory::Win(Cell::White);
     }
 
+    // `last_player`  = the player who just placed a stone (their turn is over).
+    // `next_player`  = the player about to move (who could break the alignment).
     let last_player = board.turn.opponent();
-    let prev_player = board.turn;
+    let next_player = board.turn;
 
-    for &player in &[prev_player, last_player] {
+    for &player in &[next_player, last_player] {
         for y in 0..BOARD_SIZE as i32 {
             for x in 0..BOARD_SIZE as i32 {
                 for &(dx, dy) in &DIRECTIONS {
                     if check_line(board, x, y, dx, dy, player) {
                         if player == last_player {
-                            // Check if the line can be broken by capture
+                            // Endgame capture rule: the alignment wins only if the
+                            // opponent cannot break it by capturing a stone in it.
                             let mut can_break = false;
                             for i in 0..WIN_LINE as i32 {
                                 let sx = (x + dx * i) as usize;
@@ -54,6 +57,11 @@ pub fn check_victory(board: &Board) -> Victory {
                                 }
                             }
                             if can_break {
+                                // If capturing would give the opponent their 5th pair,
+                                // the opponent wins by capture instead of a draw.
+                                if board.captures(next_player) >= 4 {
+                                    return Victory::Win(next_player);
+                                }
                                 return Victory::None;
                             }
                         }
@@ -186,7 +194,12 @@ pub fn is_valid_move(board: &Board, x: usize, y: usize, player: Cell) -> bool {
     !is_double_three_move(&test_board, x, y, player)
 }
 
-/// Quick check for victory in AI context (no endgame capture rule for speed)
+/// Quick victory check used in the AI search (no endgame capture rule for speed).
+///
+/// When `board.last_move` is set, only the 4 directions through the last stone
+/// are checked — at most 4 × 5 = 20 `check_line` calls instead of scanning all
+/// 361 cells.  `last_move` is correctly saved/restored by `make_move`/`undo_move`,
+/// so this is safe inside the minimax tree.
 pub fn check_victory_fast(board: &Board) -> Victory {
     if board.black_captures >= 5 {
         return Victory::Win(Cell::Black);
@@ -195,6 +208,27 @@ pub fn check_victory_fast(board: &Board) -> Victory {
         return Victory::Win(Cell::White);
     }
 
+    if let Some((lx, ly)) = board.last_move {
+        let cell = board.cells[ly][lx];
+        if cell == Cell::Empty {
+            return Victory::None;
+        }
+        let lxi = lx as i32;
+        let lyi = ly as i32;
+        for &(dx, dy) in &DIRECTIONS {
+            // Try all starting positions that include (lx, ly) in a 5-line.
+            for back in 0..WIN_LINE as i32 {
+                let sx = lxi - dx * back;
+                let sy = lyi - dy * back;
+                if check_line(board, sx, sy, dx, dy, cell) {
+                    return Victory::Win(cell);
+                }
+            }
+        }
+        return Victory::None;
+    }
+
+    // Fallback full scan when last_move is unavailable (e.g. initial board).
     for y in 0..BOARD_SIZE as i32 {
         for x in 0..BOARD_SIZE as i32 {
             let cell = board.cells[y as usize][x as usize];

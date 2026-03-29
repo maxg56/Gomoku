@@ -83,16 +83,32 @@ fn evaluate_direction(board: &Board, x: i32, y: i32, dx: i32, dy: i32, player: C
     score
 }
 
-/// Detect critical threats (3+ aligned) for a player
+/// Detect critical threats (3+ aligned) for a player.
+///
+/// Counts each distinct line exactly once by only starting the count from
+/// the first stone of the line (i.e. the cell before it in this direction
+/// is not the same player).  Without this guard, a 3-in-a-row would be
+/// counted three times — once per stone — inflating the threat score 3×.
 fn detect_critical_threats(board: &Board, player: Cell) -> i32 {
     let mut threats = 0;
 
     for y in 0..BOARD_SIZE {
         for x in 0..BOARD_SIZE {
-            if board.cells[y][x] == player {
-                for &(dx, dy) in &DIRECTIONS {
-                    let consecutive =
-                        board.count_consecutive(x as i32, y as i32, dx, dy, player);
+            if board.cells[y][x] != player {
+                continue;
+            }
+            let xi = x as i32;
+            let yi = y as i32;
+
+            for &(dx, dy) in &DIRECTIONS {
+                // Only count from the start of a line.
+                let prev_x = xi - dx;
+                let prev_y = yi - dy;
+                let is_line_start = !Board::in_bounds(prev_x, prev_y)
+                    || board.cells[prev_y as usize][prev_x as usize] != player;
+
+                if is_line_start {
+                    let consecutive = board.count_consecutive(xi, yi, dx, dy, player);
                     if consecutive >= 3 {
                         threats += consecutive - 2;
                     }
