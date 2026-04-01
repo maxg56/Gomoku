@@ -224,8 +224,8 @@ impl MinimaxAI {
         let victory = check_victory_fast(board);
         if victory != Victory::None {
             return match victory {
-                Victory::Win(w) if w == ai_player => 1_000_000 + depth,
-                Victory::Win(_) => -1_000_000 - depth,
+                Victory::Win(w) if w == ai_player => i32::MAX / 2 + depth,
+                Victory::Win(_) => -(i32::MAX / 2) - depth,
                 Victory::None => 0,
             };
         }

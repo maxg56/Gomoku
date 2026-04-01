@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use crate::board::*;
 
 /// Pattern scores — distinguished by number of open ends (0, 1, or 2)
@@ -8,6 +10,136 @@ const SCORE_THREE_OPEN: i32 = 5_000; // Both ends free → creates double threat
 const SCORE_THREE_CLOSED: i32 = 200; // One end free → easily blocked
 const SCORE_TWO_OPEN: i32 = 100;
 const SCORE_TWO_CLOSED: i32 = 10;
+
+// ── Lookup table for 5-cell window patterns ────────────────────────────────
+//
+// A 5-cell window is encoded as a base-3 number:
+//   cell i → digit i (least-significant first)
+//   0 = empty, 1 = player stone, 2 = opponent stone (or wall)
+// There are 3^5 = 243 distinct patterns.
+//
+// Score is determined by the longest consecutive run of player stones and how
+// many open ends the run has *within* the window boundary:
+//   - Run of 4 in a 5-cell window always has exactly 1 open end inside the
+//     window. An open four on the board generates 2 such windows, so
+//     2 × 25_000 ≈ SCORE_FOUR_OPEN; a closed four generates 1 window.
+//   - Run of 3 with 2 open ends = "01110" scores SCORE_THREE_OPEN directly.
+
+static PATTERN_TABLE: OnceLock<[i32; 243]> = OnceLock::new();
+
+fn build_pattern_entry(idx: usize) -> i32 {
+    // Decode 5 cells from base-3 index (cell 0 = units digit).
+    let mut cells = [0u8; 5];
+    let mut tmp = idx;
+    for c in &mut cells {
+        *c = (tmp % 3) as u8;
+        tmp /= 3;
+    }
+
+    // Any opponent stone blocks the window entirely.
+    if cells.iter().any(|&c| c == 2) {
+        return 0;
+    }
+
+    // Find the longest consecutive run of player stones (value 1).
+    let mut best_run = 0usize;
+    let mut best_start = 0usize;
+    let mut run = 0usize;
+    let mut cur_start = 0usize;
+    for i in 0..5 {
+        if cells[i] == 1 {
+            if run == 0 {
+                cur_start = i;
+            }
+            run += 1;
+            if run > best_run {
+                best_run = run;
+                best_start = cur_start;
+            }
+        } else {
+            run = 0;
+        }
+    }
+
+    if best_run == 0 {
+        return 0;
+    }
+
+    let run_end = best_start + best_run;
+    // Open end = there is at least one empty cell between the run and the
+    // window boundary on that side.
+    let left_open = best_start > 0;
+    let right_open = run_end < 5;
+    let open_ends = left_open as i32 + right_open as i32;
+
+    match (best_run, open_ends) {
+        (5, _) => SCORE_FIVE,
+        // Run of 4: only open_ends == 1 is possible in a 5-cell window.
+        // Value chosen so that open four (2 windows) ≈ SCORE_FOUR_OPEN.
+        (4, _) => 25_000,
+        (3, 2) => SCORE_THREE_OPEN,
+        (3, 1) => SCORE_THREE_CLOSED,
+        (2, 2) => SCORE_TWO_OPEN,
+        (2, 1) => SCORE_TWO_CLOSED,
+        _ => 0,
+    }
+}
+
+fn get_pattern_table() -> &'static [i32; 243] {
+    PATTERN_TABLE.get_or_init(|| {
+        let mut table = [0i32; 243];
+        for idx in 0..243 {
+            table[idx] = build_pattern_entry(idx);
+        }
+        table
+    })
+}
+
+/// Encode a 5-cell window starting at (sx, sy) in direction (dx, dy) for `player`.
+#[inline]
+fn window_key(board: &Board, sx: i32, sy: i32, dx: i32, dy: i32, player: Cell) -> usize {
+    let mut key = 0usize;
+    let mut mult = 1usize;
+    for i in 0..5i32 {
+        let nx = sx + dx * i;
+        let ny = sy + dy * i;
+        let cell = board.cells[ny as usize][nx as usize];
+        let enc: usize = if cell == player {
+            1
+        } else if cell == Cell::Empty {
+            0
+        } else {
+            2
+        };
+        key += enc * mult;
+        mult *= 3;
+    }
+    key
+}
+
+/// Score one 5-cell window, applying the "capture breaks alignment" rule:
+/// a SCORE_FIVE window is downgraded to SCORE_FOUR_OPEN if any stone in the
+/// run is immediately capturable by the opponent.
+#[inline]
+fn score_window(board: &Board, sx: i32, sy: i32, dx: i32, dy: i32, player: Cell) -> i32 {
+    let table = get_pattern_table();
+    let key = window_key(board, sx, sy, dx, dy, player);
+    let ws = table[key];
+    if ws >= SCORE_FIVE {
+        let capturable = (0..5i32).any(|i| {
+            let nx = (sx + dx * i) as usize;
+            let ny = (sy + dy * i) as usize;
+            board.cells[ny][nx] == player && board.is_capturable(nx, ny)
+        });
+        if capturable {
+            SCORE_FOUR_OPEN
+        } else {
+            ws
+        }
+    } else {
+        ws
+    }
+}
 
 // ── Incremental cache helpers ──────────────────────────────────────────────
 
@@ -20,24 +152,19 @@ fn cache_idx(player: Cell) -> usize {
     }
 }
 
-/// Run scores for `player` within a window of ±5 cells from (lx, ly) in each
-/// of the 4 directions.  Only run-starts inside the window are counted, but
-/// `evaluate_run` already filters non-starts via the `is_line_start` guard, so
-/// each run is counted at most once.  Any run whose start falls outside the
-/// window cannot be affected by a move at (lx, ly) (runs are ≤5 stones long).
+/// Sum scores for all 5-cell windows in each direction that pass through
+/// (lx, ly) for `player`.  A window that includes (lx, ly) can start at
+/// offsets 0..=4 behind (lx, ly) along the direction.
 pub fn eval_player_around(board: &Board, lx: i32, ly: i32, player: Cell) -> i32 {
-    let mut score = 0;
+    let mut score = 0i32;
     for &(dx, dy) in &DIRECTIONS {
-        for offset in -5i32..=5 {
-            let sx = lx + offset * dx;
-            let sy = ly + offset * dy;
-            if !Board::in_bounds(sx, sy) {
+        for back in 0..5i32 {
+            let sx = lx - back * dx;
+            let sy = ly - back * dy;
+            if !Board::check_bounds(sx, sy, dx, dy, 5) {
                 continue;
             }
-            if board.cells[sy as usize][sx as usize] != player {
-                continue;
-            }
-            score += evaluate_run(board, sx, sy, dx, dy, player);
+            score += score_window(board, sx, sy, dx, dy, player);
         }
     }
     score
@@ -51,7 +178,7 @@ pub fn init_score_cache(board: &mut Board) {
     board.score_cache_valid = true;
 }
 
-/// Capture the local run scores around (lx, ly) *before* a move is made.
+/// Capture the local window scores around (lx, ly) *before* a move is made.
 /// Must be called with the board in its pre-move state.
 pub fn local_scores(board: &Board, lx: i32, ly: i32) -> [i32; 2] {
     [
@@ -229,65 +356,22 @@ fn double_threat_bonus(t: &ThreatCount) -> i32 {
     0
 }
 
-/// Evaluate all runs for a player, counting each run exactly once
+/// Evaluate all 5-cell windows for `player`, scanning every valid starting
+/// position in each of the 4 directions.  Each window is scored via the
+/// precomputed PATTERN_TABLE with the "capture breaks alignment" correction.
 fn evaluate_player(board: &Board, player: Cell) -> i32 {
     let mut score = 0i32;
-
-    for y in 0..BOARD_SIZE {
-        for x in 0..BOARD_SIZE {
-            if board.cells[y][x] == player {
-                for &(dx, dy) in &DIRECTIONS {
-                    score += evaluate_run(board, x as i32, y as i32, dx, dy, player);
+    for &(dx, dy) in &DIRECTIONS {
+        for sy in 0..BOARD_SIZE as i32 {
+            for sx in 0..BOARD_SIZE as i32 {
+                if !Board::check_bounds(sx, sy, dx, dy, 5) {
+                    continue;
                 }
+                score += score_window(board, sx, sy, dx, dy, player);
             }
         }
     }
-
     score
-}
-
-/// Score a consecutive run starting at (x,y) in direction (dx,dy).
-/// Returns 0 if (x,y) is not the first stone of the run (avoids double-counting).
-fn evaluate_run(board: &Board, x: i32, y: i32, dx: i32, dy: i32, player: Cell) -> i32 {
-    // Skip if not the start of the run
-    let prev_x = x - dx;
-    let prev_y = y - dy;
-    if Board::in_bounds(prev_x, prev_y)
-        && board.cells[prev_y as usize][prev_x as usize] == player
-    {
-        return 0;
-    }
-
-    // Count consecutive stones
-    let mut count = 0i32;
-    let mut cx = x;
-    let mut cy = y;
-    while Board::in_bounds(cx, cy) && board.cells[cy as usize][cx as usize] == player {
-        count += 1;
-        cx += dx;
-        cy += dy;
-    }
-
-    // Left end: cell just before the run
-    let left_open = Board::in_bounds(prev_x, prev_y)
-        && board.cells[prev_y as usize][prev_x as usize] == Cell::Empty;
-
-    // Right end: cell just after the run
-    let right_open =
-        Board::in_bounds(cx, cy) && board.cells[cy as usize][cx as usize] == Cell::Empty;
-
-    let open_ends = left_open as i32 + right_open as i32;
-
-    match (count, open_ends) {
-        (n, _) if n >= 5 => SCORE_FIVE,
-        (4, 2) => SCORE_FOUR_OPEN,
-        (4, 1) => SCORE_FOUR_CLOSED,
-        (3, 2) => SCORE_THREE_OPEN,
-        (3, 1) => SCORE_THREE_CLOSED,
-        (2, 2) => SCORE_TWO_OPEN,
-        (2, 1) => SCORE_TWO_CLOSED,
-        _ => 0,
-    }
 }
 
 /// Detect open/half-open threats (3+ aligned) for a player.
