@@ -19,10 +19,25 @@ struct ThreatCount {
 pub fn evaluate_position(board: &Board, player: Cell) -> i32 {
     let opponent = player.opponent();
 
+    // Each run is counted exactly once thanks to the is_line_start guard in evaluate_run.
+    // No division needed — there is no double-counting.
     let player_score = evaluate_player(board, player);
     let opponent_score = evaluate_player(board, opponent);
 
-    let capture_bonus = board.captures(player) as i32 * 50;
+    // Exponential capture score: each additional pair is worth much more than the last.
+    // At 4 pairs (one away from winning) the bonus is already very large.
+    let capture_score = capture_pair_score(board.captures(player));
+    let opp_capture_score = capture_pair_score(board.captures(opponent));
+
+    // Count how many of my stones are at immediate capture risk (pairs that
+    // the opponent can flank in a single move). is_capturable() is defined in
+    // board.rs and already handles all 4 directions × 2 orientations.
+    let my_at_risk = count_capturable_stones(board, player) / 2; // pairs
+    let capture_risk_penalty = my_at_risk * 400;
+
+    // Count opponent pairs I can capture on my next move — capture opportunity.
+    let opp_at_risk = count_capturable_stones(board, opponent) / 2;
+    let capture_opportunity = opp_at_risk * 400;
 
     let opponent_threats = detect_critical_threats(board, opponent);
     let defense_penalty = opponent_threats * 25_000;
@@ -35,9 +50,39 @@ pub fn evaluate_position(board: &Board, player: Cell) -> i32 {
     let opp_threat_counts = count_threats(board, opponent);
     let double_penalty = double_threat_bonus(&opp_threat_counts);
 
-    player_score - (opponent_score * 12 / 10) + capture_bonus - defense_penalty
+    player_score - (opponent_score * 12 / 10)
+        + capture_score - opp_capture_score
+        + capture_opportunity - capture_risk_penalty
+        - defense_penalty
         + double_bonus
         - double_penalty
+}
+
+/// Exponential score for captured pairs (0-5 pairs, 5 = win).
+/// Each additional pair is worth roughly 3× more than the previous one.
+fn capture_pair_score(pairs: u8) -> i32 {
+    match pairs {
+        0 => 0,
+        1 => 300,
+        2 => 900,
+        3 => 2_500,
+        4 => 8_000,
+        _ => SCORE_FIVE, // 5 pairs = 10 stones = win
+    }
+}
+
+/// Count how many stones of `player` are capturable by the opponent on the next move.
+/// Each vulnerable pair contributes 2 to the count; divide by 2 to get pairs.
+fn count_capturable_stones(board: &Board, player: Cell) -> i32 {
+    let mut count = 0i32;
+    for y in 0..BOARD_SIZE {
+        for x in 0..BOARD_SIZE {
+            if board.cells[y][x] == player && board.is_capturable(x, y) {
+                count += 1;
+            }
+        }
+    }
+    count
 }
 
 /// Count distinct open/half-open threats by category, each run counted once.
