@@ -75,6 +75,8 @@ pub struct MoveUndo {
     pub old_white_captures: u8,
     pub old_hash: u64,
     pub old_last_move: Option<(usize, usize)>,
+    pub old_score_cache: [i32; 2],
+    pub old_score_cache_valid: bool,
 }
 
 #[derive(Clone)]
@@ -86,6 +88,10 @@ pub struct Board {
     pub zobrist_hash: u64,
     pub move_count: u32,
     pub last_move: Option<(usize, usize)>,
+    /// Incremental run-score cache: [black_score, white_score].
+    /// Maintained by heuristic::update_cache after every make_move.
+    pub score_cache: [i32; 2],
+    pub score_cache_valid: bool,
 }
 
 impl Board {
@@ -98,6 +104,8 @@ impl Board {
             zobrist_hash: 0,
             move_count: 0,
             last_move: None,
+            score_cache: [0; 2],
+            score_cache_valid: false,
         };
         // Initialize Zobrist hash (all empty, hash = 0)
         let _ = get_zobrist_table();
@@ -190,6 +198,8 @@ impl Board {
             old_white_captures: self.white_captures,
             old_hash: self.zobrist_hash,
             old_last_move: self.last_move,
+            old_score_cache: self.score_cache,
+            old_score_cache_valid: self.score_cache_valid,
         };
 
         // Place stone
@@ -239,6 +249,8 @@ impl Board {
         self.move_count -= 1;
         self.turn = undo.player;
         self.last_move = undo.old_last_move;
+        self.score_cache = undo.old_score_cache;
+        self.score_cache_valid = undo.old_score_cache_valid;
     }
 
     /// Count consecutive stones of `player` starting at (x,y) in direction (dx,dy)

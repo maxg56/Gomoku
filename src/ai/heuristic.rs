@@ -9,20 +9,89 @@ const SCORE_THREE_CLOSED: i32 = 200; // One end free → easily blocked
 const SCORE_TWO_OPEN: i32 = 100;
 const SCORE_TWO_CLOSED: i32 = 10;
 
+// ── Incremental cache helpers ──────────────────────────────────────────────
+
+/// Index into board.score_cache for a player (Black=0, White=1).
+#[inline]
+fn cache_idx(player: Cell) -> usize {
+    match player {
+        Cell::Black => 0,
+        _ => 1,
+    }
+}
+
+/// Run scores for `player` within a window of ±5 cells from (lx, ly) in each
+/// of the 4 directions.  Only run-starts inside the window are counted, but
+/// `evaluate_run` already filters non-starts via the `is_line_start` guard, so
+/// each run is counted at most once.  Any run whose start falls outside the
+/// window cannot be affected by a move at (lx, ly) (runs are ≤5 stones long).
+pub fn eval_player_around(board: &Board, lx: i32, ly: i32, player: Cell) -> i32 {
+    let mut score = 0;
+    for &(dx, dy) in &DIRECTIONS {
+        for offset in -5i32..=5 {
+            let sx = lx + offset * dx;
+            let sy = ly + offset * dy;
+            if !Board::in_bounds(sx, sy) {
+                continue;
+            }
+            if board.cells[sy as usize][sx as usize] != player {
+                continue;
+            }
+            score += evaluate_run(board, sx, sy, dx, dy, player);
+        }
+    }
+    score
+}
+
+/// Full-board scan to initialise the score cache.  Call once per search at the
+/// root position; all descendant nodes are updated incrementally afterwards.
+pub fn init_score_cache(board: &mut Board) {
+    board.score_cache[0] = evaluate_player(board, Cell::Black);
+    board.score_cache[1] = evaluate_player(board, Cell::White);
+    board.score_cache_valid = true;
+}
+
+/// Capture the local run scores around (lx, ly) *before* a move is made.
+/// Must be called with the board in its pre-move state.
+pub fn local_scores(board: &Board, lx: i32, ly: i32) -> [i32; 2] {
+    [
+        eval_player_around(board, lx, ly, Cell::Black),
+        eval_player_around(board, lx, ly, Cell::White),
+    ]
+}
+
+/// Update the score cache after a move was placed at (lx, ly).
+/// `old_local` must come from `local_scores` called *before* `make_move`.
+pub fn update_cache(board: &mut Board, lx: i32, ly: i32, old_local: [i32; 2]) {
+    let new_black = eval_player_around(board, lx, ly, Cell::Black);
+    let new_white = eval_player_around(board, lx, ly, Cell::White);
+    board.score_cache[0] += new_black - old_local[0];
+    board.score_cache[1] += new_white - old_local[1];
+}
+
+// ── Threat structures ──────────────────────────────────────────────────────
+
 struct ThreatCount {
     fours_open: i32,
     fours_closed: i32,
     threes_open: i32,
 }
 
-/// Evaluate a board position from the perspective of `player`
+/// Evaluate a board position from the perspective of `player`.
+///
+/// Uses `board.score_cache` when valid (maintained incrementally by
+/// `update_cache` in minimax), falling back to a full board scan otherwise.
 pub fn evaluate_position(board: &Board, player: Cell) -> i32 {
     let opponent = player.opponent();
+    let pidx = cache_idx(player);
+    let oidx = 1 - pidx;
 
-    // Each run is counted exactly once thanks to the is_line_start guard in evaluate_run.
-    // No division needed — there is no double-counting.
-    let player_score = evaluate_player(board, player);
-    let opponent_score = evaluate_player(board, opponent);
+    // Prefer the O(window) incremental value; fall back to O(board) full scan.
+    let (player_score, opponent_score) = if board.score_cache_valid {
+        (board.score_cache[pidx], board.score_cache[oidx])
+    } else {
+        (evaluate_player(board, player), evaluate_player(board, opponent))
+    };
 
     // Exponential capture score: each additional pair is worth much more than the last.
     // At 4 pairs (one away from winning) the bonus is already very large.
@@ -270,14 +339,34 @@ fn detect_critical_threats(board: &Board, player: Cell) -> i32 {
     threats
 }
 
-/// Quick tactical score for a move (used for move ordering)
+/// Quick tactical score for a move (used for move ordering).
+///
+/// Combines offensive value (playing here for self) and defensive value
+/// (blocking what the opponent would gain by playing here).  Defensive value
+/// is weighted at 90 % so an equally good offensive move is preferred, but a
+/// critical block is never buried below a weak attack.
 pub fn quick_move_score(board: &Board, x: usize, y: usize, player: Cell) -> i32 {
+    let attack = directional_score(board, x, y, player);
+    let defense = directional_score(board, x, y, player.opponent());
+
+    // Centrality bonus
+    let xi = x as i32;
+    let yi = y as i32;
+    let center = BOARD_SIZE as i32 / 2;
+    let distance = (xi - center).abs() + (yi - center).abs();
+    let centrality = (20 - distance) * 10;
+
+    attack + defense * 9 / 10 + centrality
+}
+
+/// Compute the raw alignment score for `player` placing at (x, y).
+/// Scans all 4 directions and scores the run that would result.
+fn directional_score(board: &Board, x: usize, y: usize, player: Cell) -> i32 {
     let mut score = 0;
     let xi = x as i32;
     let yi = y as i32;
 
     for &(dx, dy) in &DIRECTIONS {
-        // Count consecutive friendly stones in both directions from (x,y)
         let mut count_pos = 0i32;
         for i in 1..5 {
             let nx = xi + dx * i;
@@ -301,7 +390,6 @@ pub fn quick_move_score(board: &Board, x: usize, y: usize, player: Cell) -> i32 
 
         let total = 1 + count_pos + count_neg;
 
-        // Check openness of the resulting run after placing this stone
         let left_x = xi - (count_neg + 1) * dx;
         let left_y = yi - (count_neg + 1) * dy;
         let left_open = Board::in_bounds(left_x, left_y)
@@ -325,11 +413,5 @@ pub fn quick_move_score(board: &Board, x: usize, y: usize, player: Cell) -> i32 
             _ => 0,
         };
     }
-
-    // Centrality bonus
-    let center = BOARD_SIZE as i32 / 2;
-    let distance = (xi - center).abs() + (yi - center).abs();
-    score += (20 - distance) * 10;
-
     score
 }
