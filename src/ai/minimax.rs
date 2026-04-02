@@ -14,23 +14,29 @@ const ASPIRATION_MAX_DELTA: i32 = 2000;
 /// Number of plies for which killer moves are tracked (depth index 0..MAX_KILLER_DEPTH).
 const MAX_KILLER_DEPTH: usize = 30;
 
+/// Null-move depth reduction (R in "depth - R - 1").
+const NULL_MOVE_R: i32 = 2;
+
+/// XORed into the Zobrist hash of null-move boards to prevent TT cross-contamination
+/// with positions that have the same stone layout but a different side to move.
+const NULL_MOVE_HASH_XOR: u64 = 0x9E3779B97F4A7C15;
+
 /// Minimax engine with alpha-beta pruning and iterative deepening.
 ///
 /// # Search pipeline
 ///
 /// ```text
 /// get_best_move
-///   └── iterative_deepening      (depth 1 → max_depth, time-limited)
-///         └── search_at_depth    (root: aspiration window, tracks best move + score)
-///               └── minimax      (recursive alpha-beta, TT + killer ordering)
+///   └── iterative_deepening      (depth 1 → max_depth, aspiration windows)
+///         └── search_at_depth    (root: tracks best move + score)
+///               └── minimax      (alpha-beta, TT + killer + history + NMP + PVS)
 ///                     └── quiescence_search   (at depth 0: tactical-only extension)
 /// ```
 ///
-/// # Complexity
-///
-/// - Worst case: O(b^d) with b = branching factor (~10), d = depth.
-/// - With alpha-beta + move ordering: effective branching factor drops to ~√b ≈ 3–4.
-/// - Time budget enforced at every node via `is_timeout`.
+/// # Move ordering (innermost first wins)
+/// 1. TT best move (position 0)
+/// 2. Killer moves (positions 1–2)
+/// 3. History scores (sort remaining tail descending)
 pub struct MinimaxAI {
     /// Maximum search depth allowed by iterative deepening.
     pub max_depth: i32,
@@ -44,6 +50,10 @@ pub struct MinimaxAI {
     tt: TranspositionTable,
     /// Killer moves: up to 2 beta-cutoff moves per remaining-depth level.
     killers: [[Option<(usize, usize)>; 2]; MAX_KILLER_DEPTH],
+    /// History heuristic: history[player_idx][x][y] counts how often move (x,y)
+    /// caused a cutoff, weighted by depth².  player_idx 0 = maximizing (AI),
+    /// 1 = minimizing (opponent).
+    history: [[[i32; BOARD_SIZE]; BOARD_SIZE]; 2],
     /// Deepest completed iteration of the last search.
     pub reached_depth: i32,
     /// Elapsed milliseconds for the last completed search.
@@ -62,6 +72,7 @@ impl MinimaxAI {
             nodes_evaluated: 0,
             tt: TranspositionTable::new(),
             killers: [[None; 2]; MAX_KILLER_DEPTH],
+            history: [[[0; BOARD_SIZE]; BOARD_SIZE]; 2],
             reached_depth: 0,
             last_search_time_ms: 0,
             last_nodes: 0,
@@ -69,9 +80,6 @@ impl MinimaxAI {
     }
 
     /// Return the best move for the current player on `board`.
-    ///
-    /// `get_priority_moves` already falls back to `get_candidate_moves` when no
-    /// tactical priority exists, so we always use its result directly.
     pub fn get_best_move(&mut self, board: &Board) -> (usize, usize) {
         self.reset_search();
 
@@ -90,12 +98,13 @@ impl MinimaxAI {
         self.iterative_deepening(&root, &moves, player)
     }
 
-    /// Reset all per-search state: timer, counters, transposition table, killers.
+    /// Reset all per-search state: timer, counters, TT, killers, history.
     fn reset_search(&mut self) {
         self.start_time = Instant::now();
         self.nodes_evaluated = 0;
         self.tt.clear();
         self.killers = [[None; 2]; MAX_KILLER_DEPTH];
+        self.history = [[[0; BOARD_SIZE]; BOARD_SIZE]; 2];
         self.reached_depth = 0;
     }
 
@@ -158,7 +167,7 @@ impl MinimaxAI {
                             if delta >= ASPIRATION_MAX_DELTA {
                                 alpha = i32::MIN;
                                 beta = i32::MAX;
-                                delta = 0; // next loop iteration is the final retry
+                                delta = 0;
                             } else {
                                 alpha = prev_score.unwrap().saturating_sub(delta);
                             }
@@ -233,7 +242,7 @@ impl MinimaxAI {
             let mut b = board.clone();
             b.make_move(x, y, player);
             heuristic::update_cache(&mut b, x as i32, y as i32, old_local);
-            let value = self.minimax(&b, depth - 1, alpha, beta, false, player);
+            let value = self.minimax(&b, depth - 1, alpha, beta, false, player, true);
 
             if value > best_value {
                 best_value = value;
@@ -250,29 +259,27 @@ impl MinimaxAI {
     /// Recursive alpha-beta minimax.
     ///
     /// # Parameters
-    /// - `depth` — remaining plies to search (counts down to 0).
-    /// - `alpha` — best score the maximising player is guaranteed so far.
-    /// - `beta`  — best score the minimising player is guaranteed so far.
-    /// - `is_maximizing` — `true` when it is the AI player's turn.
-    /// - `ai_player` — the Cell value of the AI (constant throughout a search).
+    /// - `depth`            — remaining plies to search (counts down to 0).
+    /// - `alpha`            — best score the maximising player is guaranteed so far.
+    /// - `beta`             — best score the minimising player is guaranteed so far.
+    /// - `is_maximizing`    — `true` when it is the AI player's turn.
+    /// - `ai_player`        — the Cell value of the AI (constant throughout a search).
+    /// - `allow_null_move`  — `false` to prevent consecutive null moves.
     ///
     /// # Early exits (in order)
-    /// 1. Timeout → static evaluation (avoids wasted work).
-    /// 2. Terminal position (win/loss) — returns ±10 000 ± depth bonus.
-    /// 3. `depth == 0` → delegates to `quiescence_search`.
-    /// 4. Transposition table hit with sufficient depth and compatible bound → cached score.
+    /// 1. Timeout → static evaluation.
+    /// 2. Terminal position (win/loss) → ±MAX/2 ± depth bonus.
+    /// 3. `depth == 0` → quiescence search.
+    /// 4. Transposition table hit with sufficient depth and compatible bound.
+    /// 5. Null move pruning (depth ≥ 3, allow_null_move = true).
     ///
-    /// # Alpha-beta pruning
-    /// The `alpha`/`beta` bounds are tightened after each child.  When
-    /// `beta ≤ alpha` the remaining siblings cannot affect the parent's choice
-    /// and the loop breaks (cut-off).
+    /// # Move ordering
+    /// TT move → killers → history sort → rest.
     ///
-    /// # Transposition table bound types
-    /// After the search the node type is determined by comparing the result
-    /// against the original window:
-    /// - `value >= original_beta`  → LowerBound (beta cut-off occurred).
-    /// - `value <= original_alpha` → UpperBound (no child improved alpha).
-    /// - otherwise                 → Exact.
+    /// # PVS (Principal Variation Search)
+    /// After the first child (searched with the full window), subsequent children
+    /// are searched with a null window `[α, α+1]` (max) or `[β-1, β]` (min).
+    /// A fail-high triggers a costly re-search with the full window.
     fn minimax(
         &mut self,
         board: &Board,
@@ -281,6 +288,7 @@ impl MinimaxAI {
         mut beta: i32,
         is_maximizing: bool,
         ai_player: Cell,
+        allow_null_move: bool,
     ) -> i32 {
         self.nodes_evaluated += 1;
 
@@ -290,8 +298,6 @@ impl MinimaxAI {
         }
 
         // 2. Terminal check
-        // Terminal values must be larger than any heuristic score so the AI
-        // always prefers a forced win over a tactically rich non-terminal position.
         let victory = check_victory_fast(board);
         if victory != Victory::None {
             return match victory {
@@ -315,6 +321,43 @@ impl MinimaxAI {
         let original_alpha = alpha;
         let original_beta = beta;
         let current_player = if is_maximizing { ai_player } else { ai_player.opponent() };
+        // player_idx: 0 = AI (maximizing), 1 = opponent (minimizing)
+        let pidx = usize::from(!is_maximizing);
+
+        // 5. Null move pruning
+        // Skip if: last move was also a null move, depth is too shallow, or we are
+        // at the maximizing node for the opponent's benefit check.
+        if allow_null_move && depth >= NULL_MOVE_R + 1 {
+            let mut null_board = board.clone();
+            // Switch sides without placing a stone.
+            null_board.turn = current_player.opponent();
+            // XOR the hash to distinguish null-move positions from regular ones in the TT.
+            null_board.zobrist_hash ^= NULL_MOVE_HASH_XOR;
+            null_board.score_cache_valid = false;
+
+            if is_maximizing {
+                // Maximizer passes: opponent plays again at reduced depth.
+                let null_score = self.minimax(
+                    &null_board, depth - NULL_MOVE_R - 1,
+                    beta - 1, beta,
+                    false, ai_player, false,
+                );
+                if null_score >= beta {
+                    return beta; // fail-high: position is strong enough without moving
+                }
+            } else {
+                // Minimizer passes: AI plays again at reduced depth.
+                let null_score = self.minimax(
+                    &null_board, depth - NULL_MOVE_R - 1,
+                    alpha, alpha + 1,
+                    true, ai_player, false,
+                );
+                if null_score <= alpha {
+                    return alpha; // fail-low
+                }
+            }
+        }
+
         let mut moves = get_candidate_moves(board, current_player);
 
         // Draw: no valid moves (full board or all moves rule-blocked)
@@ -322,10 +365,9 @@ impl MinimaxAI {
             return 0;
         }
 
-        // Move ordering — three layers applied in order so that later layers
-        // cannot accidentally demote an earlier promotion.
+        // Move ordering — three layers in priority order.
         //
-        // 1. TT move → position 0.
+        // Layer 1: TT move → position 0.
         let mut insert_pos = 0;
         if let Some(tt_move) = self.tt.get_best_move(hash) {
             if let Some(pos) = moves.iter().position(|&m| m == tt_move) {
@@ -334,12 +376,11 @@ impl MinimaxAI {
             }
         }
 
-        // 2. Killer moves → positions insert_pos, insert_pos+1.
+        // Layer 2: killer moves → positions insert_pos, insert_pos+1.
         let d = depth as usize;
         if d < MAX_KILLER_DEPTH {
             for &killer in &self.killers[d] {
                 if let Some(kv) = killer {
-                    // Search only in the unordered tail to avoid displacing TT/earlier killers.
                     if let Some(rel) = moves[insert_pos..].iter().position(|&m| m == kv) {
                         moves.swap(insert_pos, insert_pos + rel);
                         insert_pos += 1;
@@ -348,16 +389,37 @@ impl MinimaxAI {
             }
         }
 
-        // 5. Recursive search with alpha-beta pruning
+        // Layer 3: history sort on the unordered tail.
+        {
+            let history = &self.history;
+            moves[insert_pos..].sort_unstable_by(|&(ax, ay), &(bx, by)| {
+                history[pidx][bx][by].cmp(&history[pidx][ax][ay])
+            });
+        }
+
+        // 6. Recursive search with PVS and alpha-beta pruning.
         let mut best_move_found: Option<(usize, usize)> = None;
         let value = if is_maximizing {
             let mut max_value = i32::MIN;
-            for &(x, y) in &moves {
+            for (move_idx, &(x, y)) in moves.iter().enumerate() {
                 let old_local = heuristic::local_scores(board, x as i32, y as i32);
                 let mut b = board.clone();
                 b.make_move(x, y, current_player);
                 heuristic::update_cache(&mut b, x as i32, y as i32, old_local);
-                let v = self.minimax(&b, depth - 1, alpha, beta, false, ai_player);
+
+                // PVS: first move uses full window; subsequent use null window,
+                // re-searching only on a fail-high.
+                let v = if move_idx == 0 {
+                    self.minimax(&b, depth - 1, alpha, beta, false, ai_player, true)
+                } else {
+                    let nw = self.minimax(&b, depth - 1, alpha, alpha + 1, false, ai_player, true);
+                    if nw > alpha && nw < beta {
+                        self.minimax(&b, depth - 1, alpha, beta, false, ai_player, true)
+                    } else {
+                        nw
+                    }
+                };
+
                 if v > max_value {
                     max_value = v;
                     best_move_found = Some((x, y));
@@ -366,7 +428,7 @@ impl MinimaxAI {
                     alpha = v;
                 }
                 if beta <= alpha {
-                    // Beta cut-off — store killer.
+                    // Beta cut-off — update killers and history.
                     if d < MAX_KILLER_DEPTH {
                         let mv = (x, y);
                         if self.killers[d][0] != Some(mv) {
@@ -374,18 +436,32 @@ impl MinimaxAI {
                             self.killers[d][0] = Some(mv);
                         }
                     }
+                    self.history[pidx][x][y] += depth * depth;
                     break;
                 }
             }
             max_value
         } else {
             let mut min_value = i32::MAX;
-            for &(x, y) in &moves {
+            for (move_idx, &(x, y)) in moves.iter().enumerate() {
                 let old_local = heuristic::local_scores(board, x as i32, y as i32);
                 let mut b = board.clone();
                 b.make_move(x, y, current_player);
                 heuristic::update_cache(&mut b, x as i32, y as i32, old_local);
-                let v = self.minimax(&b, depth - 1, alpha, beta, true, ai_player);
+
+                // PVS: first move uses full window; subsequent use null window,
+                // re-searching only on a fail-low.
+                let v = if move_idx == 0 {
+                    self.minimax(&b, depth - 1, alpha, beta, true, ai_player, true)
+                } else {
+                    let nw = self.minimax(&b, depth - 1, beta - 1, beta, true, ai_player, true);
+                    if nw < beta && nw > alpha {
+                        self.minimax(&b, depth - 1, alpha, beta, true, ai_player, true)
+                    } else {
+                        nw
+                    }
+                };
+
                 if v < min_value {
                     min_value = v;
                     best_move_found = Some((x, y));
@@ -394,7 +470,7 @@ impl MinimaxAI {
                     beta = v;
                 }
                 if beta <= alpha {
-                    // Alpha cut-off — store killer.
+                    // Alpha cut-off — update killers and history.
                     if d < MAX_KILLER_DEPTH {
                         let mv = (x, y);
                         if self.killers[d][0] != Some(mv) {
@@ -402,13 +478,14 @@ impl MinimaxAI {
                             self.killers[d][0] = Some(mv);
                         }
                     }
+                    self.history[pidx][x][y] += depth * depth;
                     break;
                 }
             }
             min_value
         };
 
-        // 6. Store in transposition table with the correct bound type and best move.
+        // 7. Store in transposition table with the correct bound type and best move.
         let node_type = if value >= original_beta {
             NodeType::LowerBound
         } else if value <= original_alpha {
@@ -426,11 +503,6 @@ impl MinimaxAI {
     /// Called at `depth == 0` to avoid the horizon effect: a position that
     /// looks good statically may have an immediate losing capture just beyond
     /// the search horizon.
-    ///
-    /// Uses the same minimax frame as the main search (not negamax), so that
-    /// `evaluate_position(board, ai_player)` — which is always from the AI's
-    /// perspective — stays consistent with the alpha/beta window passed down
-    /// from the caller.
     ///
     /// # Algorithm
     /// 1. Compute `stand_pat` (static evaluation from `ai_player`'s perspective).
