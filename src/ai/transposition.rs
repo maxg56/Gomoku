@@ -18,6 +18,9 @@ pub struct TTEntry {
     pub depth: i32,
     pub value: i32,
     pub node_type: NodeType,
+    /// Best move found during the search that produced this entry.
+    /// Used for move ordering at the next visit, independent of score validity.
+    pub best_move: Option<(usize, usize)>,
 }
 
 pub struct TranspositionTable {
@@ -70,12 +73,18 @@ impl TranspositionTable {
 
     /// Store a result. Only replaces an existing entry when the new depth is
     /// at least as deep (deeper searches are more reliable).
-    pub fn store(&mut self, hash: u64, depth: i32, value: i32, node_type: NodeType) {
+    pub fn store(&mut self, hash: u64, depth: i32, value: i32, node_type: NodeType, best_move: Option<(usize, usize)>) {
         if let Some(existing) = self.table.get(&hash) {
             if existing.depth > depth {
                 return;
             }
         }
-        self.table.insert(hash, TTEntry { depth, value, node_type });
+        self.table.insert(hash, TTEntry { depth, value, node_type, best_move });
+    }
+
+    /// Return the best move stored for this position, if any.
+    /// Usable for move ordering even when the score cannot be used for pruning.
+    pub fn get_best_move(&self, hash: u64) -> Option<(usize, usize)> {
+        self.table.get(&hash).and_then(|e| e.best_move)
     }
 }
