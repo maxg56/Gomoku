@@ -162,10 +162,9 @@ impl MinimaxAI {
 
             let old_local = heuristic::local_scores(board, x as i32, y as i32);
             let mut b = board.clone();
-            let undo = b.make_move(x, y, player);
+            b.make_move(x, y, player);
             heuristic::update_cache(&mut b, x as i32, y as i32, old_local);
             let value = self.minimax(&b, depth - 1, i32::MIN, i32::MAX, false, player);
-            b.undo_move(&undo);
 
             if value > best_value {
                 best_value = value;
@@ -252,10 +251,9 @@ impl MinimaxAI {
             for &(x, y) in &moves {
                 let old_local = heuristic::local_scores(board, x as i32, y as i32);
                 let mut b = board.clone();
-                let undo = b.make_move(x, y, current_player);
+                b.make_move(x, y, current_player);
                 heuristic::update_cache(&mut b, x as i32, y as i32, old_local);
                 let v = self.minimax(&b, depth - 1, alpha, beta, false, ai_player);
-                b.undo_move(&undo);
                 if v > max_value {
                     max_value = v;
                 }
@@ -272,10 +270,9 @@ impl MinimaxAI {
             for &(x, y) in &moves {
                 let old_local = heuristic::local_scores(board, x as i32, y as i32);
                 let mut b = board.clone();
-                let undo = b.make_move(x, y, current_player);
+                b.make_move(x, y, current_player);
                 heuristic::update_cache(&mut b, x as i32, y as i32, old_local);
                 let v = self.minimax(&b, depth - 1, alpha, beta, true, ai_player);
-                b.undo_move(&undo);
                 if v < min_value {
                     min_value = v;
                 }
@@ -366,10 +363,9 @@ impl MinimaxAI {
             for &(x, y) in tactical.iter().take(5) {
                 let old_local = heuristic::local_scores(board, x as i32, y as i32);
                 let mut b = board.clone();
-                let undo = b.make_move(x, y, current_player);
+                b.make_move(x, y, current_player);
                 heuristic::update_cache(&mut b, x as i32, y as i32, old_local);
                 let score = self.quiescence_search(&b, alpha, beta, max_depth - 1, false, ai_player);
-                b.undo_move(&undo);
                 if score > max_value {
                     max_value = score;
                 }
@@ -386,10 +382,9 @@ impl MinimaxAI {
             for &(x, y) in tactical.iter().take(5) {
                 let old_local = heuristic::local_scores(board, x as i32, y as i32);
                 let mut b = board.clone();
-                let undo = b.make_move(x, y, current_player);
+                b.make_move(x, y, current_player);
                 heuristic::update_cache(&mut b, x as i32, y as i32, old_local);
                 let score = self.quiescence_search(&b, alpha, beta, max_depth - 1, true, ai_player);
-                b.undo_move(&undo);
                 if score < min_value {
                     min_value = score;
                 }
