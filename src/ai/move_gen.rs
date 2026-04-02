@@ -21,7 +21,7 @@ pub fn get_candidate_moves(board: &Board, player: Cell) -> Vec<(usize, usize)> {
         .collect();
 
     if valid.is_empty() {
-        return vec![(BOARD_SIZE / 2, BOARD_SIZE / 2)];
+        return vec![];
     }
 
     // Single clone reused for all make/undo scoring calls.

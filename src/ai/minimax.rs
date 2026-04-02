@@ -225,7 +225,7 @@ impl MinimaxAI {
             return match victory {
                 Victory::Win(w) if w == ai_player => i32::MAX / 2 + depth,
                 Victory::Win(_) => -(i32::MAX / 2) - depth,
-                Victory::None => 0,
+                _ => unreachable!(),
             };
         }
 
@@ -244,6 +244,11 @@ impl MinimaxAI {
         let original_beta = beta;
         let current_player = if is_maximizing { ai_player } else { ai_player.opponent() };
         let moves = get_candidate_moves(board, current_player);
+
+        // Draw: no valid moves (full board or all moves rule-blocked)
+        if moves.is_empty() {
+            return 0;
+        }
 
         // 5. Recursive search with alpha-beta pruning
         let value = if is_maximizing {
