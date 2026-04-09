@@ -226,13 +226,18 @@ pub fn evaluate_position(board: &Board, player: Cell) -> i32 {
     let opp_capture_score = capture_pair_score(board.captures(opponent));
 
     // Count how many of my stones are at immediate capture risk (pairs that
-    // the opponent can flank in a single move). is_capturable() is defined in
-    // board.rs and already handles all 4 directions × 2 orientations.
-    let my_at_risk = count_capturable_stones(board, player) / 2; // pairs
+    // the opponent can flank in a single move). Use the incremental cache when
+    // available to avoid an O(board) scan on every node.
+    let (my_capturable, opp_capturable) = if board.capturable_cache_valid {
+        (board.capturable_cache[pidx], board.capturable_cache[oidx])
+    } else {
+        (count_capturable_stones(board, player), count_capturable_stones(board, opponent))
+    };
+    let my_at_risk = my_capturable / 2; // pairs
     let capture_risk_penalty = my_at_risk * 400;
 
     // Count opponent pairs I can capture on my next move — capture opportunity.
-    let opp_at_risk = count_capturable_stones(board, opponent) / 2;
+    let opp_at_risk = opp_capturable / 2;
     let capture_opportunity = opp_at_risk * 400;
 
     let opponent_threats = detect_critical_threats(board, opponent);
@@ -269,6 +274,7 @@ fn capture_pair_score(pairs: u8) -> i32 {
 
 /// Count how many stones of `player` are capturable by the opponent on the next move.
 /// Each vulnerable pair contributes 2 to the count; divide by 2 to get pairs.
+/// Full O(board) scan — only called from `init_capturable_cache`.
 fn count_capturable_stones(board: &Board, player: Cell) -> i32 {
     let mut count = 0i32;
     for y in 0..BOARD_SIZE {
@@ -279,6 +285,62 @@ fn count_capturable_stones(board: &Board, player: Cell) -> i32 {
         }
     }
     count
+}
+
+/// Radius around a move within which `is_capturable` status can change.
+/// Placed stone at P → flanks stones ≤3 away. Captures ≤2 from P → affect
+/// stones ≤3 from them → max total distance = 5.
+const CAPTURABLE_RADIUS: i32 = 5;
+
+/// Count capturable stones of each player within CAPTURABLE_RADIUS of (cx, cy).
+/// Returns [black_count, white_count].
+fn capturable_in_area(board: &Board, cx: i32, cy: i32) -> [i32; 2] {
+    let mut counts = [0i32; 2];
+    let mut seen = [[false; BOARD_SIZE]; BOARD_SIZE];
+    for dy in -CAPTURABLE_RADIUS..=CAPTURABLE_RADIUS {
+        for dx in -CAPTURABLE_RADIUS..=CAPTURABLE_RADIUS {
+            let nx = cx + dx;
+            let ny = cy + dy;
+            if !Board::in_bounds(nx, ny) {
+                continue;
+            }
+            let (ux, uy) = (nx as usize, ny as usize);
+            if seen[uy][ux] {
+                continue;
+            }
+            seen[uy][ux] = true;
+            let cell = board.cells[uy][ux];
+            if cell == Cell::Empty {
+                continue;
+            }
+            if board.is_capturable(ux, uy) {
+                counts[if cell == Cell::Black { 0 } else { 1 }] += 1;
+            }
+        }
+    }
+    counts
+}
+
+/// Full-board initialisation of the capturable cache. Call once per search at root.
+pub fn init_capturable_cache(board: &mut Board) {
+    board.capturable_cache[0] = count_capturable_stones(board, Cell::Black);
+    board.capturable_cache[1] = count_capturable_stones(board, Cell::White);
+    board.capturable_cache_valid = true;
+}
+
+/// Capture the local capturable counts around (lx, ly) *before* a move is made.
+/// Must be called with the board in its pre-move state.
+pub fn local_capturable(board: &Board, lx: i32, ly: i32) -> [i32; 2] {
+    capturable_in_area(board, lx, ly)
+}
+
+/// Update the capturable cache after a move was placed at (lx, ly).
+/// `old_local` must come from `local_capturable` called *before* `make_move`.
+pub fn update_capturable_cache(board: &mut Board, lx: i32, ly: i32, old_local: [i32; 2]) {
+    let new_local = capturable_in_area(board, lx, ly);
+    board.capturable_cache[0] = (board.capturable_cache[0] + new_local[0] - old_local[0]).max(0);
+    board.capturable_cache[1] = (board.capturable_cache[1] + new_local[1] - old_local[1]).max(0);
+    board.capturable_cache_valid = true;
 }
 
 /// Count distinct open/half-open threats by category, each run counted once.

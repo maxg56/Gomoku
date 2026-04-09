@@ -83,10 +83,11 @@ impl MinimaxAI {
     pub fn get_best_move(&mut self, board: &Board) -> (usize, usize) {
         self.reset_search();
 
-        // Initialise the incremental score cache on a working copy so that all
-        // descendant nodes can use the O(window) update path instead of O(board).
+        // Initialise incremental caches on a working copy so that all descendant
+        // nodes can use O(window/local) updates instead of O(board) full scans.
         let mut root = board.clone();
         heuristic::init_score_cache(&mut root);
+        heuristic::init_capturable_cache(&mut root);
 
         let player = root.turn;
         let moves = get_priority_moves(&root, player);
@@ -239,9 +240,11 @@ impl MinimaxAI {
             }
 
             let old_local = heuristic::local_scores(board, x as i32, y as i32);
+            let old_cap = heuristic::local_capturable(board, x as i32, y as i32);
             let mut b = board.clone();
             b.make_move(x, y, player);
             heuristic::update_cache(&mut b, x as i32, y as i32, old_local);
+            heuristic::update_capturable_cache(&mut b, x as i32, y as i32, old_cap);
             let value = self.minimax(&b, depth - 1, alpha, beta, false, player, true);
 
             if value > best_value {
@@ -314,7 +317,8 @@ impl MinimaxAI {
 
         // 4. Transposition table lookup
         let hash = board.zobrist_hash;
-        if let Some(cached) = self.tt.lookup(hash, depth, alpha, beta) {
+        let hash2 = board.zobrist_hash2;
+        if let Some(cached) = self.tt.lookup(hash, hash2, depth, alpha, beta) {
             return cached;
         }
 
@@ -369,7 +373,7 @@ impl MinimaxAI {
         //
         // Layer 1: TT move → position 0.
         let mut insert_pos = 0;
-        if let Some(tt_move) = self.tt.get_best_move(hash) {
+        if let Some(tt_move) = self.tt.get_best_move(hash, hash2) {
             if let Some(pos) = moves.iter().position(|&m| m == tt_move) {
                 moves.swap(0, pos);
                 insert_pos = 1;
@@ -403,9 +407,11 @@ impl MinimaxAI {
             let mut max_value = i32::MIN;
             for (move_idx, &(x, y)) in moves.iter().enumerate() {
                 let old_local = heuristic::local_scores(board, x as i32, y as i32);
+                let old_cap = heuristic::local_capturable(board, x as i32, y as i32);
                 let mut b = board.clone();
                 b.make_move(x, y, current_player);
                 heuristic::update_cache(&mut b, x as i32, y as i32, old_local);
+                heuristic::update_capturable_cache(&mut b, x as i32, y as i32, old_cap);
 
                 // PVS: first move uses full window; subsequent use null window,
                 // re-searching only on a fail-high.
@@ -445,9 +451,11 @@ impl MinimaxAI {
             let mut min_value = i32::MAX;
             for (move_idx, &(x, y)) in moves.iter().enumerate() {
                 let old_local = heuristic::local_scores(board, x as i32, y as i32);
+                let old_cap = heuristic::local_capturable(board, x as i32, y as i32);
                 let mut b = board.clone();
                 b.make_move(x, y, current_player);
                 heuristic::update_cache(&mut b, x as i32, y as i32, old_local);
+                heuristic::update_capturable_cache(&mut b, x as i32, y as i32, old_cap);
 
                 // PVS: first move uses full window; subsequent use null window,
                 // re-searching only on a fail-low.
@@ -493,7 +501,7 @@ impl MinimaxAI {
         } else {
             NodeType::Exact
         };
-        self.tt.store(hash, depth, value, node_type, best_move_found);
+        self.tt.store(hash, hash2, depth, value, node_type, best_move_found);
 
         value
     }
@@ -556,9 +564,11 @@ impl MinimaxAI {
             let mut max_value = stand_pat;
             for &(x, y) in tactical.iter().take(5) {
                 let old_local = heuristic::local_scores(board, x as i32, y as i32);
+                let old_cap = heuristic::local_capturable(board, x as i32, y as i32);
                 let mut b = board.clone();
                 b.make_move(x, y, current_player);
                 heuristic::update_cache(&mut b, x as i32, y as i32, old_local);
+                heuristic::update_capturable_cache(&mut b, x as i32, y as i32, old_cap);
                 let score = self.quiescence_search(&b, alpha, beta, max_depth - 1, false, ai_player);
                 if score > max_value {
                     max_value = score;
@@ -575,9 +585,11 @@ impl MinimaxAI {
             let mut min_value = stand_pat;
             for &(x, y) in tactical.iter().take(5) {
                 let old_local = heuristic::local_scores(board, x as i32, y as i32);
+                let old_cap = heuristic::local_capturable(board, x as i32, y as i32);
                 let mut b = board.clone();
                 b.make_move(x, y, current_player);
                 heuristic::update_cache(&mut b, x as i32, y as i32, old_local);
+                heuristic::update_capturable_cache(&mut b, x as i32, y as i32, old_cap);
                 let score = self.quiescence_search(&b, alpha, beta, max_depth - 1, true, ai_player);
                 if score < min_value {
                     min_value = score;

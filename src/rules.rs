@@ -128,7 +128,7 @@ pub fn is_double_three_move(board: &Board, x: usize, y: usize, player: Cell) -> 
     let mut free_three_count = 0;
 
     // Horizontal
-    for col in (xi - 5).max(0)..=xi {
+    for col in (xi - 6).max(0)..=xi {
         if is_free_three(board, col, yi, 1, 0, player) {
             free_three_count += 1;
             break;
@@ -136,7 +136,7 @@ pub fn is_double_three_move(board: &Board, x: usize, y: usize, player: Cell) -> 
     }
 
     // Vertical
-    for row in (yi - 5).max(0)..=yi {
+    for row in (yi - 6).max(0)..=yi {
         if is_free_three(board, xi, row, 0, 1, player) {
             free_three_count += 1;
             break;
@@ -144,9 +144,9 @@ pub fn is_double_three_move(board: &Board, x: usize, y: usize, player: Cell) -> 
     }
 
     // Diagonal \ (col and row increase together)
-    for offset in 0..6 {
-        let col = xi - 5 + offset;
-        let row = yi - 5 + offset;
+    for offset in 0..7 {
+        let col = xi - 6 + offset;
+        let row = yi - 6 + offset;
         if col < 0 || row < 0 {
             continue;
         }
@@ -157,9 +157,9 @@ pub fn is_double_three_move(board: &Board, x: usize, y: usize, player: Cell) -> 
     }
 
     // Anti-diagonal / (col increases, row decreases)
-    for offset in 0..6 {
-        let col = xi - 5 + offset;
-        let row = yi + 5 - offset;
+    for offset in 0..7 {
+        let col = xi - 6 + offset;
+        let row = yi + 6 - offset;
         if col < 0 || row < 0 || row >= BOARD_SIZE as i32 {
             continue;
         }

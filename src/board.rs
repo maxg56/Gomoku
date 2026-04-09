@@ -48,9 +48,25 @@ pub const FREE_THREES: [[u8; 6]; 4] = [
 use std::sync::OnceLock;
 
 static ZOBRIST_TABLE: OnceLock<Box<[[[u64; 3]; BOARD_SIZE]; BOARD_SIZE]>> = OnceLock::new();
+static ZOBRIST_TABLE2: OnceLock<Box<[[[u64; 3]; BOARD_SIZE]; BOARD_SIZE]>> = OnceLock::new();
 
 fn get_zobrist_table() -> &'static [[[u64; 3]; BOARD_SIZE]; BOARD_SIZE] {
     ZOBRIST_TABLE.get_or_init(|| {
+        let mut rng = rand::thread_rng();
+        let mut table = Box::new([[[0u64; 3]; BOARD_SIZE]; BOARD_SIZE]);
+        for x in 0..BOARD_SIZE {
+            for y in 0..BOARD_SIZE {
+                for c in 0..3 {
+                    table[x][y][c] = rng.gen();
+                }
+            }
+        }
+        table
+    })
+}
+
+fn get_zobrist_table2() -> &'static [[[u64; 3]; BOARD_SIZE]; BOARD_SIZE] {
+    ZOBRIST_TABLE2.get_or_init(|| {
         let mut rng = rand::thread_rng();
         let mut table = Box::new([[[0u64; 3]; BOARD_SIZE]; BOARD_SIZE]);
         for x in 0..BOARD_SIZE {
@@ -77,6 +93,9 @@ pub struct MoveUndo {
     pub old_last_move: Option<(usize, usize)>,
     pub old_score_cache: [i32; 2],
     pub old_score_cache_valid: bool,
+    pub old_capturable_cache: [i32; 2],
+    pub old_capturable_cache_valid: bool,
+    pub old_hash2: u64,
 }
 
 #[derive(Clone)]
@@ -86,12 +105,18 @@ pub struct Board {
     pub white_captures: u8,
     pub turn: Cell,
     pub zobrist_hash: u64,
+    /// Second independent Zobrist hash for TT collision verification.
+    pub zobrist_hash2: u64,
     pub move_count: u32,
     pub last_move: Option<(usize, usize)>,
     /// Incremental run-score cache: [black_score, white_score].
     /// Maintained by heuristic::update_cache after every make_move.
     pub score_cache: [i32; 2],
     pub score_cache_valid: bool,
+    /// Incremental capturable-stone cache: [black_capturable, white_capturable].
+    /// Maintained by heuristic::update_capturable_cache after every make_move.
+    pub capturable_cache: [i32; 2],
+    pub capturable_cache_valid: bool,
 }
 
 impl Board {
@@ -102,25 +127,31 @@ impl Board {
             white_captures: 0,
             turn: Cell::Black,
             zobrist_hash: 0,
+            zobrist_hash2: 0,
             move_count: 0,
             last_move: None,
             score_cache: [0; 2],
             score_cache_valid: false,
+            capturable_cache: [0; 2],
+            capturable_cache_valid: false,
         };
-        // Initialize Zobrist hash (all empty, hash = 0)
         let _ = get_zobrist_table();
+        let _ = get_zobrist_table2();
         board.recompute_hash();
         board
     }
 
     fn recompute_hash(&mut self) {
         let table = get_zobrist_table();
+        let table2 = get_zobrist_table2();
         self.zobrist_hash = 0;
+        self.zobrist_hash2 = 0;
         for x in 0..BOARD_SIZE {
             for y in 0..BOARD_SIZE {
                 let c = self.cells[y][x];
                 if c != Cell::Empty {
                     self.zobrist_hash ^= table[x][y][c.index()];
+                    self.zobrist_hash2 ^= table2[x][y][c.index()];
                 }
             }
         }
@@ -189,6 +220,7 @@ impl Board {
     /// Place a stone and perform captures. Returns undo data.
     pub fn make_move(&mut self, x: usize, y: usize, player: Cell) -> MoveUndo {
         let table = get_zobrist_table();
+        let table2 = get_zobrist_table2();
         let undo = MoveUndo {
             x,
             y,
@@ -197,14 +229,18 @@ impl Board {
             old_black_captures: self.black_captures,
             old_white_captures: self.white_captures,
             old_hash: self.zobrist_hash,
+            old_hash2: self.zobrist_hash2,
             old_last_move: self.last_move,
             old_score_cache: self.score_cache,
             old_score_cache_valid: self.score_cache_valid,
+            old_capturable_cache: self.capturable_cache,
+            old_capturable_cache_valid: self.capturable_cache_valid,
         };
 
         // Place stone
         self.cells[y][x] = player;
         self.zobrist_hash ^= table[x][y][player.index()];
+        self.zobrist_hash2 ^= table2[x][y][player.index()];
 
         // Find and apply captures
         let captured_positions = self.find_captures(x, y, player);
@@ -213,8 +249,12 @@ impl Board {
             let captured_cell = self.cells[cy][cx];
             undo.captured.push((cx, cy, captured_cell));
             self.zobrist_hash ^= table[cx][cy][captured_cell.index()];
+            self.zobrist_hash2 ^= table2[cx][cy][captured_cell.index()];
             self.cells[cy][cx] = Cell::Empty;
         }
+
+        // Capturable cache is stale until heuristic::update_capturable_cache is called.
+        self.capturable_cache_valid = false;
 
         // Update capture counts
         let pairs = captured_positions.len() / 2;
@@ -246,11 +286,14 @@ impl Board {
         self.black_captures = undo.old_black_captures;
         self.white_captures = undo.old_white_captures;
         self.zobrist_hash = undo.old_hash;
+        self.zobrist_hash2 = undo.old_hash2;
         self.move_count -= 1;
         self.turn = undo.player;
         self.last_move = undo.old_last_move;
         self.score_cache = undo.old_score_cache;
         self.score_cache_valid = undo.old_score_cache_valid;
+        self.capturable_cache = undo.old_capturable_cache;
+        self.capturable_cache_valid = undo.old_capturable_cache_valid;
     }
 
     /// Count consecutive stones of `player` starting at (x,y) in direction (dx,dy)
