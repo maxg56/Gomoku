@@ -34,6 +34,10 @@ pub struct GomokuApp {
     heuristic_score_black: i32,
     heuristic_score_white: i32,
     suggested_move: Option<(usize, usize)>,
+    /// (heuristic_black - heuristic_white) per move
+    score_history: Vec<i32>,
+    /// AI computation time per move (ms)
+    timer_history: Vec<u64>,
 }
 
 impl GomokuApp {
@@ -58,6 +62,8 @@ impl GomokuApp {
             heuristic_score_black: 0,
             heuristic_score_white: 0,
             suggested_move: None,
+            score_history: Vec::new(),
+            timer_history: Vec::new(),
         }
     }
 
@@ -73,5 +79,7 @@ impl GomokuApp {
         self.heuristic_score_black = 0;
         self.heuristic_score_white = 0;
         self.suggested_move = None;
+        self.score_history.clear();
+        self.timer_history.clear();
     }
 }

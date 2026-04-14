@@ -36,6 +36,8 @@ impl GomokuApp {
         self.board.make_move(x, y, player);
 
         self.update_heuristic_scores();
+        self.score_history.push(self.heuristic_score_black - self.heuristic_score_white);
+        self.timer_history.push(self.ai_timer_ms);
 
         let v = check_victory(&self.board);
         if v != Victory::None {

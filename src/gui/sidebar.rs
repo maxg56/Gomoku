@@ -15,6 +15,10 @@ impl GomokuApp {
         ui.separator();
         self.draw_ai_timer(ui);
         ui.separator();
+        self.draw_advantage_curve(ui);
+        ui.separator();
+        self.draw_timer_sparkline(ui);
+        ui.separator();
         self.draw_debug_panel(ui);
         ui.separator();
         self.draw_mode_selector(ui);
@@ -139,6 +143,155 @@ impl GomokuApp {
                 (b'A' + c as u8) as char
             };
             ui.label(format!("Suggestion: {}{}", col_char, BOARD_SIZE - sy));
+        }
+    }
+
+    fn draw_advantage_curve(&self, ui: &mut egui::Ui) {
+        ui.label(egui::RichText::new("Advantage").strong());
+
+        let history = &self.score_history;
+        let n = history.len();
+
+        let (resp, painter) = ui.allocate_painter(
+            egui::Vec2::new(ui.available_width(), 60.0),
+            egui::Sense::hover(),
+        );
+        let rect = resp.rect;
+
+        // Background
+        painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(20, 20, 20));
+
+        // Zero line
+        let mid_y = rect.center().y;
+        painter.line_segment(
+            [egui::pos2(rect.left(), mid_y), egui::pos2(rect.right(), mid_y)],
+            egui::Stroke::new(1.0, egui::Color32::from_gray(60)),
+        );
+
+        if n < 2 {
+            ui.label("Waiting for moves…");
+            return;
+        }
+
+        // Clamp to ±500_000 for display, treat ±MAX as ±1
+        let clamp = 500_000.0_f32;
+        let to_display = |v: i32| -> f32 {
+            if v >= i32::MAX / 2 { 1.0 }
+            else if v <= i32::MIN / 2 { -1.0 }
+            else { (v as f32).clamp(-clamp, clamp) / clamp }
+        };
+
+        // Draw filled area under curve
+        let x_step = rect.width() / (n - 1) as f32;
+        let points: Vec<egui::Pos2> = history.iter().enumerate().map(|(i, &v)| {
+            let x = rect.left() + i as f32 * x_step;
+            let y = mid_y - to_display(v) * (rect.height() / 2.0 - 4.0);
+            egui::pos2(x, y)
+        }).collect();
+
+        // Fill polygon: curve + bottom/top border back to start
+        for i in 0..points.len().saturating_sub(1) {
+            let p0 = points[i];
+            let p1 = points[i + 1];
+            let (fill_color, base_y) = if (p0.y + p1.y) / 2.0 < mid_y {
+                // Black advantage (above center)
+                (egui::Color32::from_rgba_premultiplied(30, 30, 30, 180), mid_y)
+            } else {
+                // White advantage (below center)
+                (egui::Color32::from_rgba_premultiplied(200, 200, 200, 80), mid_y)
+            };
+            let quad = vec![
+                p0,
+                p1,
+                egui::pos2(p1.x, base_y),
+                egui::pos2(p0.x, base_y),
+            ];
+            painter.add(egui::Shape::convex_polygon(quad, fill_color, egui::Stroke::NONE));
+        }
+
+        // Draw curve line
+        let stroke_color = egui::Color32::from_rgb(100, 180, 255);
+        for i in 0..points.len().saturating_sub(1) {
+            painter.line_segment([points[i], points[i + 1]], egui::Stroke::new(1.5, stroke_color));
+        }
+
+        // Labels
+        painter.text(
+            egui::pos2(rect.left() + 3.0, rect.top() + 2.0),
+            egui::Align2::LEFT_TOP,
+            "Black",
+            egui::FontId::proportional(9.0),
+            egui::Color32::from_gray(160),
+        );
+        painter.text(
+            egui::pos2(rect.left() + 3.0, rect.bottom() - 2.0),
+            egui::Align2::LEFT_BOTTOM,
+            "White",
+            egui::FontId::proportional(9.0),
+            egui::Color32::from_gray(160),
+        );
+    }
+
+    fn draw_timer_sparkline(&self, ui: &mut egui::Ui) {
+        ui.label(egui::RichText::new("AI Time / move").strong());
+
+        let history = &self.timer_history;
+        let n = history.len();
+
+        let (resp, painter) = ui.allocate_painter(
+            egui::Vec2::new(ui.available_width(), 40.0),
+            egui::Sense::hover(),
+        );
+        let rect = resp.rect;
+
+        painter.rect_filled(rect, 4.0, egui::Color32::from_rgb(20, 20, 20));
+
+        // 500 ms limit line
+        let limit_ms = 500.0_f32;
+        let max_ms = history.iter().copied().max().unwrap_or(1).max(limit_ms as u64) as f32;
+        let limit_y = rect.bottom() - (limit_ms / max_ms) * rect.height();
+        painter.line_segment(
+            [egui::pos2(rect.left(), limit_y), egui::pos2(rect.right(), limit_y)],
+            egui::Stroke::new(1.0, egui::Color32::from_rgb(180, 40, 40)),
+        );
+        painter.text(
+            egui::pos2(rect.right() - 2.0, limit_y - 1.0),
+            egui::Align2::RIGHT_BOTTOM,
+            "500ms",
+            egui::FontId::proportional(8.0),
+            egui::Color32::from_rgb(200, 80, 80),
+        );
+
+        if n < 2 {
+            return;
+        }
+
+        let x_step = rect.width() / (n - 1) as f32;
+        let to_y = |ms: u64| -> f32 {
+            rect.bottom() - (ms as f32 / max_ms) * rect.height()
+        };
+
+        let points: Vec<egui::Pos2> = history.iter().enumerate()
+            .map(|(i, &ms)| egui::pos2(rect.left() + i as f32 * x_step, to_y(ms)))
+            .collect();
+
+        // Fill
+        let mut fill_poly = points.clone();
+        fill_poly.push(egui::pos2(rect.right(), rect.bottom()));
+        fill_poly.push(egui::pos2(rect.left(), rect.bottom()));
+        painter.add(egui::Shape::convex_polygon(
+            fill_poly,
+            egui::Color32::from_rgba_premultiplied(80, 140, 255, 60),
+            egui::Stroke::NONE,
+        ));
+
+        for i in 0..points.len().saturating_sub(1) {
+            let color = if history[i] > 500 {
+                egui::Color32::from_rgb(255, 80, 80)
+            } else {
+                egui::Color32::from_rgb(80, 180, 255)
+            };
+            painter.line_segment([points[i], points[i + 1]], egui::Stroke::new(1.5, color));
         }
     }
 
