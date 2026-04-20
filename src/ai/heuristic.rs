@@ -240,15 +240,16 @@ pub fn evaluate_position(board: &Board, player: Cell) -> i32 {
     let opp_at_risk = opp_capturable / 2;
     let capture_opportunity = opp_at_risk * 400;
 
-    let opponent_threats = detect_critical_threats(board, opponent);
-    let defense_penalty = opponent_threats * 25_000;
-
     // Bonus for holding 2+ simultaneous threats the opponent cannot all block
     let player_threat_counts = count_threats(board, player);
     let double_bonus = double_threat_bonus(&player_threat_counts);
 
-    // Penalty for opponent double-threats against us
+    // Penalty for opponent threats — properly weighted by urgency category.
+    // Open-4 = opponent wins next turn; closed-4 = wins in 2; open-3 = double-threat risk.
     let opp_threat_counts = count_threats(board, opponent);
+    let defense_penalty = opp_threat_counts.fours_open * 80_000
+        + opp_threat_counts.fours_closed * 25_000
+        + opp_threat_counts.threes_open * 6_000;
     let double_penalty = double_threat_bonus(&opp_threat_counts);
 
     player_score - (opponent_score * 12 / 10)
@@ -398,22 +399,22 @@ fn count_threats(board: &Board, player: Cell) -> ThreatCount {
 
 /// Bonus for simultaneous threats that the opponent cannot all block in one move.
 fn double_threat_bonus(t: &ThreatCount) -> i32 {
-    // 2+ open-fours → both winning squares can't be covered simultaneously
+    // 2+ open-fours → both winning squares can't be covered simultaneously → near-certain win
     if t.fours_open >= 2 {
-        return 45_000;
+        return 120_000;
     }
-    // Open-four + any other active threat → opponent forced to cover the four,
-    // leaving the other threat uncontested
+    // Open-four + any other active threat → opponent must block the four,
+    // leaving the second threat free → guaranteed win in 2 moves
     if t.fours_open >= 1 && (t.fours_closed >= 1 || t.threes_open >= 1) {
-        return 40_000;
+        return 90_000;
     }
-    // 2+ open-threes → opponent blocks one, the other becomes an open-four next turn
+    // 2+ open-threes → opponent blocks one, the other extends to open-four → strong initiative
     if t.threes_open >= 2 {
-        return 20_000;
+        return 55_000;
     }
-    // Open-three + closed-four → still requires two blocking moves
+    // Open-three + closed-four → requires two separate blocking moves
     if t.threes_open >= 1 && t.fours_closed >= 1 {
-        return 10_000;
+        return 28_000;
     }
     0
 }
@@ -436,54 +437,6 @@ fn evaluate_player(board: &Board, player: Cell) -> i32 {
     score
 }
 
-/// Detect open/half-open threats (3+ aligned) for a player.
-/// Only threats with at least one open end are counted — closed threats are not real threats.
-fn detect_critical_threats(board: &Board, player: Cell) -> i32 {
-    let mut threats = 0;
-
-    for y in 0..BOARD_SIZE {
-        for x in 0..BOARD_SIZE {
-            if board.cells[y][x] != player {
-                continue;
-            }
-            let xi = x as i32;
-            let yi = y as i32;
-
-            for &(dx, dy) in &DIRECTIONS {
-                let prev_x = xi - dx;
-                let prev_y = yi - dy;
-                let is_line_start = !Board::in_bounds(prev_x, prev_y)
-                    || board.cells[prev_y as usize][prev_x as usize] != player;
-
-                if !is_line_start {
-                    continue;
-                }
-
-                let consecutive = board.count_consecutive(xi, yi, dx, dy, player);
-                if consecutive < 3 {
-                    continue;
-                }
-
-                let left_open = Board::in_bounds(prev_x, prev_y)
-                    && board.cells[prev_y as usize][prev_x as usize] == Cell::Empty;
-
-                let end_x = xi + consecutive * dx;
-                let end_y = yi + consecutive * dy;
-                let right_open = Board::in_bounds(end_x, end_y)
-                    && board.cells[end_y as usize][end_x as usize] == Cell::Empty;
-
-                let open_ends = left_open as i32 + right_open as i32;
-
-                // Closed threats (0 open ends) are already contained — ignore them
-                if open_ends >= 1 {
-                    threats += (consecutive - 2) * open_ends;
-                }
-            }
-        }
-    }
-
-    threats
-}
 
 /// Quick tactical score for a move (used for move ordering).
 ///
