@@ -105,61 +105,43 @@ pub fn get_priority_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)
     get_candidate_moves(board, player)
 }
 
-/// Find moves that immediately win. Only returns valid moves.
-pub fn find_winning_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)> {
-    let mut winning = Vec::new();
-    let candidates = board.find_nearby_moves(2);
-
+/// Filter candidates that satisfy `pred` after the move is applied.
+/// `limit` caps the number of candidates explored (`usize::MAX` = unlimited).
+fn scan_candidates(
+    board: &mut Board,
+    player: Cell,
+    limit: usize,
+    pred: impl Fn(&Board, usize, usize, Cell) -> bool,
+) -> Vec<(usize, usize)> {
+    let candidates: Vec<_> = board.find_nearby_moves(2).into_iter().take(limit).collect();
+    let mut result = Vec::new();
     for (x, y) in candidates {
         if !is_valid_move(board, x, y, player) {
             continue;
         }
         let undo = board.make_move(x, y, player);
-        let xi = x as i32;
-        let yi = y as i32;
-        let mut is_winning = false;
-        for &(dx, dy) in &DIRECTIONS {
-            if board.count_consecutive(xi, yi, dx, dy, player) >= 5 {
-                is_winning = true;
-                break;
-            }
-        }
-        if !is_winning && board.captures(player) >= 5 {
-            is_winning = true;
-        }
+        let ok   = pred(board, x, y, player);
         board.undo_move(&undo);
-        if is_winning {
-            winning.push((x, y));
+        if ok {
+            result.push((x, y));
         }
     }
-    winning
+    result
 }
 
-/// Find moves that create threats of `target_length`. Only returns valid moves.
-pub fn find_threat_moves(board: &mut Board, player: Cell, target_length: i32) -> Vec<(usize, usize)> {
-    let mut threats = Vec::new();
-    let candidates = board.find_nearby_moves(2);
+pub fn find_winning_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)> {
+    scan_candidates(board, player, usize::MAX, |b, x, y, p| {
+        let (xi, yi) = (x as i32, y as i32);
+        DIRECTIONS.iter().any(|&(dx, dy)| b.count_consecutive(xi, yi, dx, dy, p) >= 5)
+            || b.captures(p) >= 5
+    })
+}
 
-    for (x, y) in candidates.into_iter().take(50) {
-        if !is_valid_move(board, x, y, player) {
-            continue;
-        }
-        let undo = board.make_move(x, y, player);
-        let xi = x as i32;
-        let yi = y as i32;
-        let mut creates_threat = false;
-        for &(dx, dy) in &DIRECTIONS {
-            if board.count_consecutive(xi, yi, dx, dy, player) >= target_length {
-                creates_threat = true;
-                break;
-            }
-        }
-        board.undo_move(&undo);
-        if creates_threat {
-            threats.push((x, y));
-        }
-    }
-    threats
+pub fn find_threat_moves(board: &mut Board, player: Cell, target_length: i32) -> Vec<(usize, usize)> {
+    scan_candidates(board, player, 50, |b, x, y, p| {
+        let (xi, yi) = (x as i32, y as i32);
+        DIRECTIONS.iter().any(|&(dx, dy)| b.count_consecutive(xi, yi, dx, dy, p) >= target_length)
+    })
 }
 
 /// Get only tactical moves (captures and 4-threats) for quiescence search.

@@ -333,6 +333,21 @@ pub fn update_capturable_cache(board: &mut Board, lx: i32, ly: i32, old_local: [
     board.capturable_cache_valid = true;
 }
 
+/// Place a stone and update all three incremental caches atomically.
+/// Returns the `MoveUndo` needed to reverse the move; caches are
+/// automatically restored when `board.undo_move` is called on it.
+pub fn make_move_with_caches(board: &mut Board, x: usize, y: usize, player: Cell) -> MoveUndo {
+    let (xi, yi) = (x as i32, y as i32);
+    let old_local  = local_scores(board, xi, yi);
+    let old_cap    = local_capturable(board, xi, yi);
+    let old_threat = local_threat_counts(board, xi, yi);
+    let undo = board.make_move(x, y, player);
+    update_cache(board, xi, yi, old_local);
+    update_capturable_cache(board, xi, yi, old_cap);
+    update_threat_cache(board, xi, yi, old_threat);
+    undo
+}
+
 // ── Position evaluation ────────────────────────────────────────────────────
 
 /// Evaluate a board position from the perspective of `player`.

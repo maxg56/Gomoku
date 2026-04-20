@@ -133,106 +133,37 @@ fn is_four(board: &Board, x: i32, y: i32, dx: i32, dy: i32, player: Cell) -> boo
         .any(|p| match_pattern(board, x, y, dx, dy, player, p))
 }
 
-/// Check if placing a stone at (x,y) creates a double-three (forbidden move)
-pub fn is_double_three_move(board: &Board, x: usize, y: usize, player: Cell) -> bool {
+/// Count how many distinct directions through (x,y) contain a pattern matched
+/// by `detect` within a scanning window of `win` cells.
+fn count_patterns_through(
+    board: &Board,
+    x: usize,
+    y: usize,
+    player: Cell,
+    win: i32,
+    detect: fn(&Board, i32, i32, i32, i32, Cell) -> bool,
+) -> usize {
     let xi = x as i32;
     let yi = y as i32;
-    let mut free_three_count = 0;
+    let n  = BOARD_SIZE as i32;
+    let mut count = 0usize;
 
-    // Horizontal
-    for col in (xi - 6).max(0)..=xi {
-        if is_free_three(board, col, yi, 1, 0, player) {
-            free_three_count += 1;
-            break;
-        }
-    }
+    if ((xi - win).max(0)..=xi).any(|c| detect(board, c, yi, 1, 0, player))          { count += 1; }
+    if ((yi - win).max(0)..=yi).any(|r| detect(board, xi, r, 0, 1, player))          { count += 1; }
+    if (0..=win).any(|o| { let (c,r) = (xi-win+o, yi-win+o); c>=0 && r>=0
+        && detect(board, c, r, 1, 1, player) })                                        { count += 1; }
+    if (0..=win).any(|o| { let (c,r) = (xi-win+o, yi+win-o); c>=0 && r>=0 && r<n
+        && detect(board, c, r, 1, -1, player) })                                       { count += 1; }
 
-    // Vertical
-    for row in (yi - 6).max(0)..=yi {
-        if is_free_three(board, xi, row, 0, 1, player) {
-            free_three_count += 1;
-            break;
-        }
-    }
-
-    // Diagonal \ (col and row increase together)
-    for offset in 0..7 {
-        let col = xi - 6 + offset;
-        let row = yi - 6 + offset;
-        if col < 0 || row < 0 {
-            continue;
-        }
-        if is_free_three(board, col, row, 1, 1, player) {
-            free_three_count += 1;
-            break;
-        }
-    }
-
-    // Anti-diagonal / (col increases, row decreases)
-    for offset in 0..7 {
-        let col = xi - 6 + offset;
-        let row = yi + 6 - offset;
-        if col < 0 || row < 0 || row >= BOARD_SIZE as i32 {
-            continue;
-        }
-        if is_free_three(board, col, row, 1, -1, player) {
-            free_three_count += 1;
-            break;
-        }
-    }
-
-    free_three_count > 1
+    count
 }
 
-/// Check if placing a stone at (x,y) creates a double-four (forbidden move)
+pub fn is_double_three_move(board: &Board, x: usize, y: usize, player: Cell) -> bool {
+    count_patterns_through(board, x, y, player, 6, is_free_three) > 1
+}
+
 pub fn is_double_four_move(board: &Board, x: usize, y: usize, player: Cell) -> bool {
-    let xi = x as i32;
-    let yi = y as i32;
-    let mut four_count = 0;
-
-    // Horizontal
-    for col in (xi - 4).max(0)..=xi {
-        if is_four(board, col, yi, 1, 0, player) {
-            four_count += 1;
-            break;
-        }
-    }
-
-    // Vertical
-    for row in (yi - 4).max(0)..=yi {
-        if is_four(board, xi, row, 0, 1, player) {
-            four_count += 1;
-            break;
-        }
-    }
-
-    // Diagonal \
-    for offset in 0..5 {
-        let col = xi - 4 + offset;
-        let row = yi - 4 + offset;
-        if col < 0 || row < 0 {
-            continue;
-        }
-        if is_four(board, col, row, 1, 1, player) {
-            four_count += 1;
-            break;
-        }
-    }
-
-    // Anti-diagonal /
-    for offset in 0..5 {
-        let col = xi - 4 + offset;
-        let row = yi + 4 - offset;
-        if col < 0 || row < 0 || row >= BOARD_SIZE as i32 {
-            continue;
-        }
-        if is_four(board, col, row, 1, -1, player) {
-            four_count += 1;
-            break;
-        }
-    }
-
-    four_count > 1
+    count_patterns_through(board, x, y, player, 4, is_four) > 1
 }
 
 /// Check if a move is valid (not double-three/double-four, unless it captures)
