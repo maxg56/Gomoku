@@ -17,18 +17,10 @@ const SCORE_TWO_CLOSED: i32 = 10;
 //   cell i → digit i (least-significant first)
 //   0 = empty, 1 = player stone, 2 = opponent stone (or wall)
 // There are 3^5 = 243 distinct patterns.
-//
-// Score is determined by the longest consecutive run of player stones and how
-// many open ends the run has *within* the window boundary:
-//   - Run of 4 in a 5-cell window always has exactly 1 open end inside the
-//     window. An open four on the board generates 2 such windows, so
-//     2 × 25_000 ≈ SCORE_FOUR_OPEN; a closed four generates 1 window.
-//   - Run of 3 with 2 open ends = "01110" scores SCORE_THREE_OPEN directly.
 
 static PATTERN_TABLE: OnceLock<[i32; 243]> = OnceLock::new();
 
 fn build_pattern_entry(idx: usize) -> i32 {
-    // Decode 5 cells from base-3 index (cell 0 = units digit).
     let mut cells = [0u8; 5];
     let mut tmp = idx;
     for c in &mut cells {
@@ -36,12 +28,10 @@ fn build_pattern_entry(idx: usize) -> i32 {
         tmp /= 3;
     }
 
-    // Any opponent stone blocks the window entirely.
     if cells.iter().any(|&c| c == 2) {
         return 0;
     }
 
-    // Find the longest consecutive run of player stones (value 1).
     let mut best_run = 0usize;
     let mut best_start = 0usize;
     let mut run = 0usize;
@@ -66,16 +56,12 @@ fn build_pattern_entry(idx: usize) -> i32 {
     }
 
     let run_end = best_start + best_run;
-    // Open end = there is at least one empty cell between the run and the
-    // window boundary on that side.
     let left_open = best_start > 0;
     let right_open = run_end < 5;
     let open_ends = left_open as i32 + right_open as i32;
 
     match (best_run, open_ends) {
         (5, _) => SCORE_FIVE,
-        // Run of 4: only open_ends == 1 is possible in a 5-cell window.
-        // Value chosen so that open four (2 windows) ≈ SCORE_FOUR_OPEN.
         (4, _) => 25_000,
         (3, 2) => SCORE_THREE_OPEN,
         (3, 1) => SCORE_THREE_CLOSED,
@@ -117,12 +103,17 @@ fn window_key(board: &Board, sx: i32, sy: i32, dx: i32, dy: i32, player: Cell) -
     key
 }
 
-/// Score one 5-cell window, applying the "capture breaks alignment" rule:
-/// a SCORE_FIVE window is downgraded to SCORE_FOUR_OPEN if any stone in the
-/// run is immediately capturable by the opponent.
+/// Score one 5-cell window using a pre-fetched table reference (avoids OnceLock per call).
 #[inline]
-fn score_window(board: &Board, sx: i32, sy: i32, dx: i32, dy: i32, player: Cell) -> i32 {
-    let table = get_pattern_table();
+fn score_window_t(
+    board: &Board,
+    sx: i32,
+    sy: i32,
+    dx: i32,
+    dy: i32,
+    player: Cell,
+    table: &[i32; 243],
+) -> i32 {
     let key = window_key(board, sx, sy, dx, dy, player);
     let ws = table[key];
     if ws >= SCORE_FIVE {
@@ -131,11 +122,7 @@ fn score_window(board: &Board, sx: i32, sy: i32, dx: i32, dy: i32, player: Cell)
             let ny = (sy + dy * i) as usize;
             board.cells[ny][nx] == player && board.is_capturable(nx, ny)
         });
-        if capturable {
-            SCORE_FOUR_OPEN
-        } else {
-            ws
-        }
+        if capturable { SCORE_FOUR_OPEN } else { ws }
     } else {
         ws
     }
@@ -143,7 +130,6 @@ fn score_window(board: &Board, sx: i32, sy: i32, dx: i32, dy: i32, player: Cell)
 
 // ── Incremental cache helpers ──────────────────────────────────────────────
 
-/// Index into board.score_cache for a player (Black=0, White=1).
 #[inline]
 fn cache_idx(player: Cell) -> usize {
     match player {
@@ -152,10 +138,9 @@ fn cache_idx(player: Cell) -> usize {
     }
 }
 
-/// Sum scores for all 5-cell windows in each direction that pass through
-/// (lx, ly) for `player`.  A window that includes (lx, ly) can start at
-/// offsets 0..=4 behind (lx, ly) along the direction.
+/// Sum scores for all 5-cell windows that pass through (lx, ly) for `player`.
 pub fn eval_player_around(board: &Board, lx: i32, ly: i32, player: Cell) -> i32 {
+    let table = get_pattern_table();
     let mut score = 0i32;
     for &(dx, dy) in &DIRECTIONS {
         for back in 0..5i32 {
@@ -164,14 +149,13 @@ pub fn eval_player_around(board: &Board, lx: i32, ly: i32, player: Cell) -> i32 
             if !Board::check_bounds(sx, sy, dx, dy, 5) {
                 continue;
             }
-            score += score_window(board, sx, sy, dx, dy, player);
+            score += score_window_t(board, sx, sy, dx, dy, player, table);
         }
     }
     score
 }
 
-/// Full-board scan to initialise the score cache.  Call once per search at the
-/// root position; all descendant nodes are updated incrementally afterwards.
+/// Full-board scan to initialise the score cache.
 pub fn init_score_cache(board: &mut Board) {
     board.score_cache[0] = evaluate_player(board, Cell::Black);
     board.score_cache[1] = evaluate_player(board, Cell::White);
@@ -179,7 +163,6 @@ pub fn init_score_cache(board: &mut Board) {
 }
 
 /// Capture the local window scores around (lx, ly) *before* a move is made.
-/// Must be called with the board in its pre-move state.
 pub fn local_scores(board: &Board, lx: i32, ly: i32) -> [i32; 2] {
     [
         eval_player_around(board, lx, ly, Cell::Black),
@@ -188,7 +171,6 @@ pub fn local_scores(board: &Board, lx: i32, ly: i32) -> [i32; 2] {
 }
 
 /// Update the score cache after a move was placed at (lx, ly).
-/// `old_local` must come from `local_scores` called *before* `make_move`.
 pub fn update_cache(board: &mut Board, lx: i32, ly: i32, old_local: [i32; 2]) {
     let new_black = eval_player_around(board, lx, ly, Cell::Black);
     let new_white = eval_player_around(board, lx, ly, Cell::White);
@@ -204,49 +186,198 @@ struct ThreatCount {
     threes_open: i32,
 }
 
+/// Scan the entire line passing through (cx, cy) in direction (dx, dy) and
+/// count threats (run starts) for `player`.  Returns [fours_open, fours_closed, threes_open].
+fn scan_line_threats(board: &Board, cx: i32, cy: i32, dx: i32, dy: i32, player: Cell) -> [i32; 3] {
+    let mut fours_open = 0i32;
+    let mut fours_closed = 0i32;
+    let mut threes_open = 0i32;
+
+    // Walk to the start of the line.
+    let mut x = cx;
+    let mut y = cy;
+    while Board::in_bounds(x - dx, y - dy) {
+        x -= dx;
+        y -= dy;
+    }
+
+    while Board::in_bounds(x, y) {
+        if board.cells[y as usize][x as usize] == player {
+            let prev_x = x - dx;
+            let prev_y = y - dy;
+            let is_start = !Board::in_bounds(prev_x, prev_y)
+                || board.cells[prev_y as usize][prev_x as usize] != player;
+
+            if is_start {
+                let count = board.count_consecutive(x, y, dx, dy, player);
+                let left_open = Board::in_bounds(prev_x, prev_y)
+                    && board.cells[prev_y as usize][prev_x as usize] == Cell::Empty;
+                let end_x = x + count * dx;
+                let end_y = y + count * dy;
+                let right_open = Board::in_bounds(end_x, end_y)
+                    && board.cells[end_y as usize][end_x as usize] == Cell::Empty;
+                let open_ends = left_open as i32 + right_open as i32;
+                match (count, open_ends) {
+                    (4, 2) => fours_open += 1,
+                    (4, 1) => fours_closed += 1,
+                    (3, 2) => threes_open += 1,
+                    _ => {}
+                }
+            }
+        }
+        x += dx;
+        y += dy;
+    }
+
+    [fours_open, fours_closed, threes_open]
+}
+
+/// Count threats for `player` on all 4 lines passing through (lx, ly).
+/// Used for incremental threat cache updates (same locality principle as score cache).
+fn count_threats_near(board: &Board, lx: i32, ly: i32, player: Cell) -> [i32; 3] {
+    let mut result = [0i32; 3];
+    for &(dx, dy) in &DIRECTIONS {
+        let line = scan_line_threats(board, lx, ly, dx, dy, player);
+        result[0] += line[0];
+        result[1] += line[1];
+        result[2] += line[2];
+    }
+    result
+}
+
+/// Full-board initialisation of the threat cache.  Call once per search at root.
+pub fn init_threat_cache(board: &mut Board) {
+    for pidx in 0..2 {
+        let player = if pidx == 0 { Cell::Black } else { Cell::White };
+        let tc = count_threats(board, player);
+        board.threat_cache[pidx] = [tc.fours_open, tc.fours_closed, tc.threes_open];
+    }
+    board.threat_cache_valid = true;
+}
+
+/// Capture local threat counts around (lx, ly) *before* a move is made.
+pub fn local_threat_counts(board: &Board, lx: i32, ly: i32) -> [[i32; 3]; 2] {
+    [
+        count_threats_near(board, lx, ly, Cell::Black),
+        count_threats_near(board, lx, ly, Cell::White),
+    ]
+}
+
+/// Update the threat cache after a move was placed at (lx, ly).
+pub fn update_threat_cache(board: &mut Board, lx: i32, ly: i32, old_local: [[i32; 3]; 2]) {
+    let new_black = count_threats_near(board, lx, ly, Cell::Black);
+    let new_white = count_threats_near(board, lx, ly, Cell::White);
+    for i in 0..3 {
+        board.threat_cache[0][i] =
+            (board.threat_cache[0][i] + new_black[i] - old_local[0][i]).max(0);
+        board.threat_cache[1][i] =
+            (board.threat_cache[1][i] + new_white[i] - old_local[1][i]).max(0);
+    }
+    board.threat_cache_valid = true;
+}
+
+// ── Capturable cache helpers ───────────────────────────────────────────────
+
+/// Count how many stones of `player` are capturable by the opponent.
+fn count_capturable_stones(board: &Board, player: Cell) -> i32 {
+    let mut count = 0i32;
+    for y in 0..BOARD_SIZE {
+        for x in 0..BOARD_SIZE {
+            if board.cells[y][x] == player && board.is_capturable(x, y) {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+const CAPTURABLE_RADIUS: i32 = 5;
+
+/// Count capturable stones of each player within CAPTURABLE_RADIUS of (cx, cy).
+fn capturable_in_area(board: &Board, cx: i32, cy: i32) -> [i32; 2] {
+    let mut counts = [0i32; 2];
+    for dy in -CAPTURABLE_RADIUS..=CAPTURABLE_RADIUS {
+        for dx in -CAPTURABLE_RADIUS..=CAPTURABLE_RADIUS {
+            let nx = cx + dx;
+            let ny = cy + dy;
+            if !Board::in_bounds(nx, ny) {
+                continue;
+            }
+            let (ux, uy) = (nx as usize, ny as usize);
+            let cell = board.cells[uy][ux];
+            if cell != Cell::Empty && board.is_capturable(ux, uy) {
+                counts[if cell == Cell::Black { 0 } else { 1 }] += 1;
+            }
+        }
+    }
+    counts
+}
+
+/// Full-board initialisation of the capturable cache.
+pub fn init_capturable_cache(board: &mut Board) {
+    board.capturable_cache[0] = count_capturable_stones(board, Cell::Black);
+    board.capturable_cache[1] = count_capturable_stones(board, Cell::White);
+    board.capturable_cache_valid = true;
+}
+
+/// Capture local capturable counts around (lx, ly) *before* a move is made.
+pub fn local_capturable(board: &Board, lx: i32, ly: i32) -> [i32; 2] {
+    capturable_in_area(board, lx, ly)
+}
+
+/// Update the capturable cache after a move was placed at (lx, ly).
+pub fn update_capturable_cache(board: &mut Board, lx: i32, ly: i32, old_local: [i32; 2]) {
+    let new_local = capturable_in_area(board, lx, ly);
+    board.capturable_cache[0] = (board.capturable_cache[0] + new_local[0] - old_local[0]).max(0);
+    board.capturable_cache[1] = (board.capturable_cache[1] + new_local[1] - old_local[1]).max(0);
+    board.capturable_cache_valid = true;
+}
+
+// ── Position evaluation ────────────────────────────────────────────────────
+
 /// Evaluate a board position from the perspective of `player`.
-///
-/// Uses `board.score_cache` when valid (maintained incrementally by
-/// `update_cache` in minimax), falling back to a full board scan otherwise.
 pub fn evaluate_position(board: &Board, player: Cell) -> i32 {
     let opponent = player.opponent();
     let pidx = cache_idx(player);
     let oidx = 1 - pidx;
 
-    // Prefer the O(window) incremental value; fall back to O(board) full scan.
     let (player_score, opponent_score) = if board.score_cache_valid {
         (board.score_cache[pidx], board.score_cache[oidx])
     } else {
         (evaluate_player(board, player), evaluate_player(board, opponent))
     };
 
-    // Exponential capture score: each additional pair is worth much more than the last.
-    // At 4 pairs (one away from winning) the bonus is already very large.
     let capture_score = capture_pair_score(board.captures(player));
     let opp_capture_score = capture_pair_score(board.captures(opponent));
 
-    // Count how many of my stones are at immediate capture risk (pairs that
-    // the opponent can flank in a single move). Use the incremental cache when
-    // available to avoid an O(board) scan on every node.
     let (my_capturable, opp_capturable) = if board.capturable_cache_valid {
         (board.capturable_cache[pidx], board.capturable_cache[oidx])
     } else {
         (count_capturable_stones(board, player), count_capturable_stones(board, opponent))
     };
-    let my_at_risk = my_capturable / 2; // pairs
+    let my_at_risk = my_capturable / 2;
     let capture_risk_penalty = my_at_risk * 400;
-
-    // Count opponent pairs I can capture on my next move — capture opportunity.
     let opp_at_risk = opp_capturable / 2;
     let capture_opportunity = opp_at_risk * 400;
 
-    // Bonus for holding 2+ simultaneous threats the opponent cannot all block
-    let player_threat_counts = count_threats(board, player);
-    let double_bonus = double_threat_bonus(&player_threat_counts);
+    let (player_threat_counts, opp_threat_counts) = if board.threat_cache_valid {
+        (
+            ThreatCount {
+                fours_open: board.threat_cache[pidx][0],
+                fours_closed: board.threat_cache[pidx][1],
+                threes_open: board.threat_cache[pidx][2],
+            },
+            ThreatCount {
+                fours_open: board.threat_cache[oidx][0],
+                fours_closed: board.threat_cache[oidx][1],
+                threes_open: board.threat_cache[oidx][2],
+            },
+        )
+    } else {
+        (count_threats(board, player), count_threats(board, opponent))
+    };
 
-    // Penalty for opponent threats — properly weighted by urgency category.
-    // Open-4 = opponent wins next turn; closed-4 = wins in 2; open-3 = double-threat risk.
-    let opp_threat_counts = count_threats(board, opponent);
+    let double_bonus = double_threat_bonus(&player_threat_counts);
     let defense_penalty = opp_threat_counts.fours_open * 80_000
         + opp_threat_counts.fours_closed * 25_000
         + opp_threat_counts.threes_open * 6_000;
@@ -260,8 +391,6 @@ pub fn evaluate_position(board: &Board, player: Cell) -> i32 {
         - double_penalty
 }
 
-/// Exponential score for captured pairs (0-5 pairs, 5 = win).
-/// Each additional pair is worth roughly 3× more than the previous one.
 fn capture_pair_score(pairs: u8) -> i32 {
     match pairs {
         0 => 0,
@@ -269,82 +398,11 @@ fn capture_pair_score(pairs: u8) -> i32 {
         2 => 900,
         3 => 2_500,
         4 => 8_000,
-        _ => SCORE_FIVE, // 5 pairs = 10 stones = win
+        _ => SCORE_FIVE,
     }
 }
 
-/// Count how many stones of `player` are capturable by the opponent on the next move.
-/// Each vulnerable pair contributes 2 to the count; divide by 2 to get pairs.
-/// Full O(board) scan — only called from `init_capturable_cache`.
-fn count_capturable_stones(board: &Board, player: Cell) -> i32 {
-    let mut count = 0i32;
-    for y in 0..BOARD_SIZE {
-        for x in 0..BOARD_SIZE {
-            if board.cells[y][x] == player && board.is_capturable(x, y) {
-                count += 1;
-            }
-        }
-    }
-    count
-}
-
-/// Radius around a move within which `is_capturable` status can change.
-/// Placed stone at P → flanks stones ≤3 away. Captures ≤2 from P → affect
-/// stones ≤3 from them → max total distance = 5.
-const CAPTURABLE_RADIUS: i32 = 5;
-
-/// Count capturable stones of each player within CAPTURABLE_RADIUS of (cx, cy).
-/// Returns [black_count, white_count].
-fn capturable_in_area(board: &Board, cx: i32, cy: i32) -> [i32; 2] {
-    let mut counts = [0i32; 2];
-    let mut seen = [[false; BOARD_SIZE]; BOARD_SIZE];
-    for dy in -CAPTURABLE_RADIUS..=CAPTURABLE_RADIUS {
-        for dx in -CAPTURABLE_RADIUS..=CAPTURABLE_RADIUS {
-            let nx = cx + dx;
-            let ny = cy + dy;
-            if !Board::in_bounds(nx, ny) {
-                continue;
-            }
-            let (ux, uy) = (nx as usize, ny as usize);
-            if seen[uy][ux] {
-                continue;
-            }
-            seen[uy][ux] = true;
-            let cell = board.cells[uy][ux];
-            if cell == Cell::Empty {
-                continue;
-            }
-            if board.is_capturable(ux, uy) {
-                counts[if cell == Cell::Black { 0 } else { 1 }] += 1;
-            }
-        }
-    }
-    counts
-}
-
-/// Full-board initialisation of the capturable cache. Call once per search at root.
-pub fn init_capturable_cache(board: &mut Board) {
-    board.capturable_cache[0] = count_capturable_stones(board, Cell::Black);
-    board.capturable_cache[1] = count_capturable_stones(board, Cell::White);
-    board.capturable_cache_valid = true;
-}
-
-/// Capture the local capturable counts around (lx, ly) *before* a move is made.
-/// Must be called with the board in its pre-move state.
-pub fn local_capturable(board: &Board, lx: i32, ly: i32) -> [i32; 2] {
-    capturable_in_area(board, lx, ly)
-}
-
-/// Update the capturable cache after a move was placed at (lx, ly).
-/// `old_local` must come from `local_capturable` called *before* `make_move`.
-pub fn update_capturable_cache(board: &mut Board, lx: i32, ly: i32, old_local: [i32; 2]) {
-    let new_local = capturable_in_area(board, lx, ly);
-    board.capturable_cache[0] = (board.capturable_cache[0] + new_local[0] - old_local[0]).max(0);
-    board.capturable_cache[1] = (board.capturable_cache[1] + new_local[1] - old_local[1]).max(0);
-    board.capturable_cache_valid = true;
-}
-
-/// Count distinct open/half-open threats by category, each run counted once.
+/// Count distinct open/half-open threats by category — full O(board) scan.
 fn count_threats(board: &Board, player: Cell) -> ThreatCount {
     let mut fours_open = 0i32;
     let mut fours_closed = 0i32;
@@ -390,65 +448,66 @@ fn count_threats(board: &Board, player: Cell) -> ThreatCount {
         }
     }
 
-    ThreatCount {
-        fours_open,
-        fours_closed,
-        threes_open,
-    }
+    ThreatCount { fours_open, fours_closed, threes_open }
 }
 
-/// Bonus for simultaneous threats that the opponent cannot all block in one move.
 fn double_threat_bonus(t: &ThreatCount) -> i32 {
-    // 2+ open-fours → both winning squares can't be covered simultaneously → near-certain win
     if t.fours_open >= 2 {
         return 120_000;
     }
-    // Open-four + any other active threat → opponent must block the four,
-    // leaving the second threat free → guaranteed win in 2 moves
     if t.fours_open >= 1 && (t.fours_closed >= 1 || t.threes_open >= 1) {
         return 90_000;
     }
-    // 2+ open-threes → opponent blocks one, the other extends to open-four → strong initiative
     if t.threes_open >= 2 {
         return 55_000;
     }
-    // Open-three + closed-four → requires two separate blocking moves
     if t.threes_open >= 1 && t.fours_closed >= 1 {
         return 28_000;
     }
     0
 }
 
-/// Evaluate all 5-cell windows for `player`, scanning every valid starting
-/// position in each of the 4 directions.  Each window is scored via the
-/// precomputed PATTERN_TABLE with the "capture breaks alignment" correction.
+/// Evaluate all 5-cell windows for `player` — full O(board) scan.
+/// Iterates only valid starting positions per direction (no per-cell bounds check).
 fn evaluate_player(board: &Board, player: Cell) -> i32 {
+    let table = get_pattern_table();
     let mut score = 0i32;
-    for &(dx, dy) in &DIRECTIONS {
-        for sy in 0..BOARD_SIZE as i32 {
-            for sx in 0..BOARD_SIZE as i32 {
-                if !Board::check_bounds(sx, sy, dx, dy, 5) {
-                    continue;
-                }
-                score += score_window(board, sx, sy, dx, dy, player);
-            }
+    let n = BOARD_SIZE as i32;
+
+    // Horizontal (1,0): sx ∈ [0, n-5], sy ∈ [0, n-1]
+    for sy in 0..n {
+        for sx in 0..=n - 5 {
+            score += score_window_t(board, sx, sy, 1, 0, player, table);
+        }
+    }
+    // Vertical (0,1): sx ∈ [0, n-1], sy ∈ [0, n-5]
+    for sy in 0..=n - 5 {
+        for sx in 0..n {
+            score += score_window_t(board, sx, sy, 0, 1, player, table);
+        }
+    }
+    // Diagonal (1,1): sx ∈ [0, n-5], sy ∈ [0, n-5]
+    for sy in 0..=n - 5 {
+        for sx in 0..=n - 5 {
+            score += score_window_t(board, sx, sy, 1, 1, player, table);
+        }
+    }
+    // Anti-diagonal (1,-1): sx ∈ [0, n-5], sy ∈ [4, n-1]
+    for sy in 4..n {
+        for sx in 0..=n - 5 {
+            score += score_window_t(board, sx, sy, 1, -1, player, table);
         }
     }
     score
 }
 
+// ── Move ordering score ────────────────────────────────────────────────────
 
 /// Quick tactical score for a move (used for move ordering).
-///
-/// Combines offensive value (playing here for self) and defensive value
-/// (blocking what the opponent would gain by playing here).  Defensive value
-/// is weighted at 90 % so an equally good offensive move is preferred, but a
-/// critical block is never buried below a weak attack.
 pub fn quick_move_score(board: &Board, x: usize, y: usize, player: Cell) -> i32 {
     let attack = directional_score(board, x, y, player);
     let defense = directional_score(board, x, y, player.opponent());
 
-    // Centrality bonus
     let xi = x as i32;
     let yi = y as i32;
     let center = BOARD_SIZE as i32 / 2;
@@ -458,8 +517,6 @@ pub fn quick_move_score(board: &Board, x: usize, y: usize, player: Cell) -> i32 
     attack + defense * 9 / 10 + centrality
 }
 
-/// Compute the raw alignment score for `player` placing at (x, y).
-/// Scans all 4 directions and scores the run that would result.
 fn directional_score(board: &Board, x: usize, y: usize, player: Cell) -> i32 {
     let mut score = 0;
     let xi = x as i32;

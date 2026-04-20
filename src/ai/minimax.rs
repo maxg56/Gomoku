@@ -88,6 +88,7 @@ impl MinimaxAI {
         let mut root = board.clone();
         heuristic::init_score_cache(&mut root);
         heuristic::init_capturable_cache(&mut root);
+        heuristic::init_threat_cache(&mut root);
 
         let player = root.turn;
         let moves = get_priority_moves(&root, player);
@@ -241,10 +242,12 @@ impl MinimaxAI {
 
             let old_local = heuristic::local_scores(board, x as i32, y as i32);
             let old_cap = heuristic::local_capturable(board, x as i32, y as i32);
+            let old_threat = heuristic::local_threat_counts(board, x as i32, y as i32);
             let mut b = board.clone();
             b.make_move(x, y, player);
             heuristic::update_cache(&mut b, x as i32, y as i32, old_local);
             heuristic::update_capturable_cache(&mut b, x as i32, y as i32, old_cap);
+            heuristic::update_threat_cache(&mut b, x as i32, y as i32, old_threat);
             let value = self.minimax(&b, depth - 1, alpha, beta, false, player, true);
 
             if value > best_value {
@@ -408,10 +411,12 @@ impl MinimaxAI {
             for (move_idx, &(x, y)) in moves.iter().enumerate() {
                 let old_local = heuristic::local_scores(board, x as i32, y as i32);
                 let old_cap = heuristic::local_capturable(board, x as i32, y as i32);
+                let old_threat = heuristic::local_threat_counts(board, x as i32, y as i32);
                 let mut b = board.clone();
                 b.make_move(x, y, current_player);
                 heuristic::update_cache(&mut b, x as i32, y as i32, old_local);
                 heuristic::update_capturable_cache(&mut b, x as i32, y as i32, old_cap);
+                heuristic::update_threat_cache(&mut b, x as i32, y as i32, old_threat);
 
                 // PVS: first move uses full window; subsequent use null window,
                 // re-searching only on a fail-high.
@@ -452,10 +457,12 @@ impl MinimaxAI {
             for (move_idx, &(x, y)) in moves.iter().enumerate() {
                 let old_local = heuristic::local_scores(board, x as i32, y as i32);
                 let old_cap = heuristic::local_capturable(board, x as i32, y as i32);
+                let old_threat = heuristic::local_threat_counts(board, x as i32, y as i32);
                 let mut b = board.clone();
                 b.make_move(x, y, current_player);
                 heuristic::update_cache(&mut b, x as i32, y as i32, old_local);
                 heuristic::update_capturable_cache(&mut b, x as i32, y as i32, old_cap);
+                heuristic::update_threat_cache(&mut b, x as i32, y as i32, old_threat);
 
                 // PVS: first move uses full window; subsequent use null window,
                 // re-searching only on a fail-low.
@@ -565,10 +572,12 @@ impl MinimaxAI {
             for &(x, y) in tactical.iter().take(5) {
                 let old_local = heuristic::local_scores(board, x as i32, y as i32);
                 let old_cap = heuristic::local_capturable(board, x as i32, y as i32);
+                let old_threat = heuristic::local_threat_counts(board, x as i32, y as i32);
                 let mut b = board.clone();
                 b.make_move(x, y, current_player);
                 heuristic::update_cache(&mut b, x as i32, y as i32, old_local);
                 heuristic::update_capturable_cache(&mut b, x as i32, y as i32, old_cap);
+                heuristic::update_threat_cache(&mut b, x as i32, y as i32, old_threat);
                 let score = self.quiescence_search(&b, alpha, beta, max_depth - 1, false, ai_player);
                 if score > max_value {
                     max_value = score;
@@ -586,10 +595,12 @@ impl MinimaxAI {
             for &(x, y) in tactical.iter().take(5) {
                 let old_local = heuristic::local_scores(board, x as i32, y as i32);
                 let old_cap = heuristic::local_capturable(board, x as i32, y as i32);
+                let old_threat = heuristic::local_threat_counts(board, x as i32, y as i32);
                 let mut b = board.clone();
                 b.make_move(x, y, current_player);
                 heuristic::update_cache(&mut b, x as i32, y as i32, old_local);
                 heuristic::update_capturable_cache(&mut b, x as i32, y as i32, old_cap);
+                heuristic::update_threat_cache(&mut b, x as i32, y as i32, old_threat);
                 let score = self.quiescence_search(&b, alpha, beta, max_depth - 1, true, ai_player);
                 if score < min_value {
                     min_value = score;

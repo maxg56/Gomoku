@@ -96,6 +96,8 @@ pub struct MoveUndo {
     pub old_capturable_cache: [i32; 2],
     pub old_capturable_cache_valid: bool,
     pub old_hash2: u64,
+    pub old_threat_cache: [[i32; 3]; 2],
+    pub old_threat_cache_valid: bool,
 }
 
 #[derive(Clone)]
@@ -117,6 +119,10 @@ pub struct Board {
     /// Maintained by heuristic::update_capturable_cache after every make_move.
     pub capturable_cache: [i32; 2],
     pub capturable_cache_valid: bool,
+    /// Incremental threat cache: [player_idx][fours_open, fours_closed, threes_open].
+    /// Maintained by heuristic::update_threat_cache after every make_move.
+    pub threat_cache: [[i32; 3]; 2],
+    pub threat_cache_valid: bool,
 }
 
 impl Board {
@@ -134,6 +140,8 @@ impl Board {
             score_cache_valid: false,
             capturable_cache: [0; 2],
             capturable_cache_valid: false,
+            threat_cache: [[0; 3]; 2],
+            threat_cache_valid: false,
         };
         let _ = get_zobrist_table();
         let _ = get_zobrist_table2();
@@ -235,6 +243,8 @@ impl Board {
             old_score_cache_valid: self.score_cache_valid,
             old_capturable_cache: self.capturable_cache,
             old_capturable_cache_valid: self.capturable_cache_valid,
+            old_threat_cache: self.threat_cache,
+            old_threat_cache_valid: self.threat_cache_valid,
         };
 
         // Place stone
@@ -253,8 +263,9 @@ impl Board {
             self.cells[cy][cx] = Cell::Empty;
         }
 
-        // Capturable cache is stale until heuristic::update_capturable_cache is called.
+        // Capturable and threat caches are stale until the heuristic update helpers are called.
         self.capturable_cache_valid = false;
+        self.threat_cache_valid = false;
 
         // Update capture counts
         let pairs = captured_positions.len() / 2;
@@ -294,6 +305,8 @@ impl Board {
         self.score_cache_valid = undo.old_score_cache_valid;
         self.capturable_cache = undo.old_capturable_cache;
         self.capturable_cache_valid = undo.old_capturable_cache_valid;
+        self.threat_cache = undo.old_threat_cache;
+        self.threat_cache_valid = undo.old_threat_cache_valid;
     }
 
     /// Count consecutive stones of `player` starting at (x,y) in direction (dx,dy)
