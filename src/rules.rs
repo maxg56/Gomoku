@@ -98,27 +98,39 @@ fn check_victory_simple(board: &Board) -> Victory {
     Victory::None
 }
 
-/// Check if there's a free-three pattern starting at (x,y) in direction (dx,dy)
-fn is_free_three(board: &Board, x: i32, y: i32, dx: i32, dy: i32, player: Cell) -> bool {
-    for pattern in &FREE_THREES {
-        if !Board::check_bounds(x, y, dx, dy, pattern.len() as i32) {
-            continue;
-        }
-        let mut matched = true;
-        for (i, &p) in pattern.iter().enumerate() {
-            let nx = x + dx * i as i32;
-            let ny = y + dy * i as i32;
-            let expected = if p != 0 { player } else { Cell::Empty };
-            if board.cells[ny as usize][nx as usize] != expected {
-                matched = false;
-                break;
-            }
-        }
-        if matched {
-            return true;
+fn match_pattern<const N: usize>(
+    board: &Board,
+    x: i32,
+    y: i32,
+    dx: i32,
+    dy: i32,
+    player: Cell,
+    pattern: &[u8; N],
+) -> bool {
+    if !Board::check_bounds(x, y, dx, dy, N as i32) {
+        return false;
+    }
+    for (i, &p) in pattern.iter().enumerate() {
+        let nx = x + dx * i as i32;
+        let ny = y + dy * i as i32;
+        let expected = if p != 0 { player } else { Cell::Empty };
+        if board.cells[ny as usize][nx as usize] != expected {
+            return false;
         }
     }
-    false
+    true
+}
+
+fn is_free_three(board: &Board, x: i32, y: i32, dx: i32, dy: i32, player: Cell) -> bool {
+    FREE_THREES
+        .iter()
+        .any(|p| match_pattern(board, x, y, dx, dy, player, p))
+}
+
+fn is_four(board: &Board, x: i32, y: i32, dx: i32, dy: i32, player: Cell) -> bool {
+    FREE_FOURS
+        .iter()
+        .any(|p| match_pattern(board, x, y, dx, dy, player, p))
 }
 
 /// Check if placing a stone at (x,y) creates a double-three (forbidden move)
@@ -172,7 +184,58 @@ pub fn is_double_three_move(board: &Board, x: usize, y: usize, player: Cell) -> 
     free_three_count > 1
 }
 
-/// Check if a move is valid (not double-three, unless it captures)
+/// Check if placing a stone at (x,y) creates a double-four (forbidden move)
+pub fn is_double_four_move(board: &Board, x: usize, y: usize, player: Cell) -> bool {
+    let xi = x as i32;
+    let yi = y as i32;
+    let mut four_count = 0;
+
+    // Horizontal
+    for col in (xi - 4).max(0)..=xi {
+        if is_four(board, col, yi, 1, 0, player) {
+            four_count += 1;
+            break;
+        }
+    }
+
+    // Vertical
+    for row in (yi - 4).max(0)..=yi {
+        if is_four(board, xi, row, 0, 1, player) {
+            four_count += 1;
+            break;
+        }
+    }
+
+    // Diagonal \
+    for offset in 0..5 {
+        let col = xi - 4 + offset;
+        let row = yi - 4 + offset;
+        if col < 0 || row < 0 {
+            continue;
+        }
+        if is_four(board, col, row, 1, 1, player) {
+            four_count += 1;
+            break;
+        }
+    }
+
+    // Anti-diagonal /
+    for offset in 0..5 {
+        let col = xi - 4 + offset;
+        let row = yi + 4 - offset;
+        if col < 0 || row < 0 || row >= BOARD_SIZE as i32 {
+            continue;
+        }
+        if is_four(board, col, row, 1, -1, player) {
+            four_count += 1;
+            break;
+        }
+    }
+
+    four_count > 1
+}
+
+/// Check if a move is valid (not double-three/double-four, unless it captures)
 pub fn is_valid_move(board: &Board, x: usize, y: usize, player: Cell) -> bool {
     if x >= BOARD_SIZE || y >= BOARD_SIZE {
         return false;
@@ -181,17 +244,17 @@ pub fn is_valid_move(board: &Board, x: usize, y: usize, player: Cell) -> bool {
         return false;
     }
 
-    // Temporarily place the stone to check double-three
     let mut test_board = board.clone();
     test_board.cells[y][x] = player;
 
-    // Check if this move performs captures (exception to double-three)
+    // Captures exempt from forbidden-move rules (per project spec)
     let captures = test_board.find_captures_at(x, y, player);
     if !captures.is_empty() {
         return true;
     }
 
     !is_double_three_move(&test_board, x, y, player)
+        && !is_double_four_move(&test_board, x, y, player)
 }
 
 /// Quick victory check used in the AI search (no endgame capture rule for speed).

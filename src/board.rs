@@ -44,6 +44,15 @@ pub const FREE_THREES: [[u8; 6]; 4] = [
     [0, 1, 1, 0, 1, 0],
 ];
 
+/// Four patterns (5-cell windows): 4 player stones + 1 empty winning cell
+pub const FREE_FOURS: [[u8; 5]; 5] = [
+    [0, 1, 1, 1, 1], // _XXXX
+    [1, 0, 1, 1, 1], // X_XXX
+    [1, 1, 0, 1, 1], // XX_XX
+    [1, 1, 1, 0, 1], // XXX_X
+    [1, 1, 1, 1, 0], // XXXX_
+];
+
 /// Zobrist hashing table (lazily initialized, thread-safe)
 use std::sync::OnceLock;
 
