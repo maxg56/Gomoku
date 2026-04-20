@@ -92,11 +92,6 @@ fn score_move_tactically(board: &mut Board, x: usize, y: usize, player: Cell) ->
         }
     }
 
-    // 5. Centrality
-    let center = BOARD_SIZE as i32 / 2;
-    let distance = (xi - center).abs() + (yi - center).abs();
-    score += (20 - distance) * 10;
-
     board.undo_move(&undo);
     score
 }
@@ -119,16 +114,19 @@ pub fn get_priority_moves(board: &Board, player: Cell) -> Vec<(usize, usize)> {
         return blocking;
     }
 
-    // 3. Create 4-in-a-row threats
+    // 3+4. Create 4-in-a-row threats and/or block opponent 4-in-a-row.
+    // Evaluated together so the minimax can choose between attack and defense
+    // when both sides have 4-threats simultaneously.
     let threats4 = find_threat_moves(board, player, 4);
-    if !threats4.is_empty() {
-        return threats4;
-    }
-
-    // 4. Block opponent 4-in-a-row
     let defense4 = find_threat_moves(board, opponent, 4);
-    if !defense4.is_empty() {
-        return defense4;
+    if !threats4.is_empty() || !defense4.is_empty() {
+        let mut combined = threats4;
+        for m in defense4 {
+            if !combined.contains(&m) {
+                combined.push(m);
+            }
+        }
+        return combined;
     }
 
     // 5. Create 3-in-a-row threats

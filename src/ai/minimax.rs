@@ -4,7 +4,7 @@ use crate::board::*;
 use crate::rules::{check_victory_fast, Victory};
 use super::heuristic;
 use super::transposition::{TranspositionTable, NodeType};
-use super::move_gen::{get_candidate_moves, get_priority_moves, get_tactical_moves};
+use super::move_gen::{get_priority_moves, get_tactical_moves};
 
 /// Initial half-width of the aspiration window (in heuristic score units).
 const ASPIRATION_INIT_DELTA: i32 = 50;
@@ -362,7 +362,7 @@ impl MinimaxAI {
             }
         }
 
-        let mut moves = get_candidate_moves(board, current_player);
+        let mut moves = get_priority_moves(board, current_player);
 
         // Draw: no valid moves (full board or all moves rule-blocked)
         if moves.is_empty() {
