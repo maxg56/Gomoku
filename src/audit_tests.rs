@@ -10,7 +10,6 @@ use crate::ai::heuristic;
 
 // 1. Directional bug: closed four whose winning cell is at the "far" end
 #[test]
-#[ignore = "issue #6: count_consecutive is unidirectional"]
 fn audit_far_end_win_detected() {
     let mut b = Board::new();
     b.cells[9][4] = Cell::White; // blocker
@@ -19,6 +18,20 @@ fn audit_far_end_win_detected() {
     let wins = find_winning_moves(&mut b, Cell::Black);
     eprintln!("far-end wins found: {:?}", wins);
     assert!(wins.contains(&(9, 9)), "winning move at far end (9,9) not found");
+}
+
+#[test]
+fn audit_broken_four_threat_detected() {
+    use crate::ai::move_gen::find_threat_moves;
+    let mut b = Board::new();
+    // row 9: cols 5,6,8 black → (7,9) fills the hole, (4,9)/(9,9) make broken fours
+    b.cells[9][5] = Cell::Black; b.cells[9][6] = Cell::Black; b.cells[9][8] = Cell::Black;
+    b.turn = Cell::Black;
+    let threats = find_threat_moves(&mut b, Cell::Black, 4);
+    eprintln!("4-threats: {:?}", threats);
+    assert!(threats.contains(&(7, 9)), "filling the hole X X _ X must be a 4-threat");
+    assert!(threats.contains(&(4, 9)), "X X _ X + far-left stone is a broken four");
+    assert!(threats.contains(&(9, 9)), "X X _ X + far-right stone is a broken four");
 }
 
 #[test]
@@ -150,7 +163,6 @@ fn audit_priority_moves_far_end() {
 }
 
 #[test]
-#[ignore = "issue #6 + #7: far-end win excluded from priority moves"]
 fn audit_ai_misses_far_end_win_when_threat_elsewhere() {
     use crate::ai::move_gen::get_priority_moves;
     let mut b = Board::new();

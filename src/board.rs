@@ -336,6 +336,44 @@ impl Board {
         count
     }
 
+    /// Count consecutive stones of `player` through `(x, y)` in both signs of `(dx, dy)`.
+    /// `(x, y)` itself must hold a `player` stone.
+    pub fn count_line_through(&self, x: i32, y: i32, dx: i32, dy: i32, player: Cell) -> i32 {
+        self.count_consecutive(x, y, dx, dy, player)
+            + self.count_consecutive(x, y, -dx, -dy, player)
+            - 1
+    }
+
+    /// Best 5-cell window along `(dx, dy)` that contains `(x, y)` and no opponent stone:
+    /// returns the number of `player` stones in it (0 if every window is blocked).
+    /// Unlike `count_consecutive`, this is bidirectional and sees broken shapes such as
+    /// `XX_XX` (4) or `X_XX` (3), i.e. real "fours" and "threes" in Gomoku terms.
+    pub fn best_window_count(&self, x: i32, y: i32, dx: i32, dy: i32, player: Cell) -> i32 {
+        const SPAN: i32 = WIN_LINE as i32 - 1;
+        // -1 = blocked (opponent or off-board), 0 = empty, 1 = player
+        let mut line = [-1i8; 2 * SPAN as usize + 1];
+        for (i, slot) in line.iter_mut().enumerate() {
+            let off = i as i32 - SPAN;
+            let (nx, ny) = (x + off * dx, y + off * dy);
+            if !Self::in_bounds(nx, ny) {
+                continue;
+            }
+            let c = self.cells[ny as usize][nx as usize];
+            *slot = if c == player { 1 } else if c == Cell::Empty { 0 } else { -1 };
+        }
+
+        let mut best = 0;
+        for start in 0..WIN_LINE {
+            let window = &line[start..start + WIN_LINE];
+            if window.iter().any(|&c| c < 0) {
+                continue;
+            }
+            let stones = window.iter().filter(|&&c| c == 1).count() as i32;
+            best = best.max(stones);
+        }
+        best
+    }
+
     /// Find empty cells within `radius` of any occupied cell
     pub fn find_nearby_moves(&self, radius: i32) -> Vec<(usize, usize)> {
         let mut seen = [[false; BOARD_SIZE]; BOARD_SIZE];

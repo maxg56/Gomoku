@@ -42,13 +42,7 @@ fn score_move_tactically(board: &mut Board, x: usize, y: usize, player: Cell) ->
     let mut score = quick;
 
     // Immediate win by alignment
-    for &(dx, dy) in &DIRECTIONS {
-        if board.count_consecutive(xi, yi, dx, dy, player) >= 5 {
-            score += 1_000_000;
-            break;
-        }
-    }
-    if board.captures(player) >= 5 {
+    if max_line_through(board, xi, yi, player) >= 5 || board.captures(player) >= 5 {
         score += 1_000_000;
     }
 
@@ -57,13 +51,10 @@ fn score_move_tactically(board: &mut Board, x: usize, y: usize, player: Cell) ->
         score += captured_count as i32 * 5_000;
     }
     for &(dx, dy) in &DIRECTIONS {
-        if board.count_consecutive(xi, yi, dx, dy, player) == 4 {
-            score += 50_000;
-        }
-    }
-    for &(dx, dy) in &DIRECTIONS {
-        if board.count_consecutive(xi, yi, dx, dy, player) == 3 {
-            score += 2_000;
+        match board.best_window_count(xi, yi, dx, dy, player) {
+            4 => score += 50_000,
+            3 => score += 2_000,
+            _ => {}
         }
     }
 
@@ -129,18 +120,33 @@ fn scan_candidates(
     result
 }
 
+/// Longest consecutive line of `player` through `(x, y)`, counted in both directions.
+fn max_line_through(board: &Board, x: i32, y: i32, player: Cell) -> i32 {
+    DIRECTIONS
+        .iter()
+        .map(|&(dx, dy)| board.count_line_through(x, y, dx, dy, player))
+        .max()
+        .unwrap_or(0)
+}
+
+/// Best unblocked 5-window through `(x, y)` over all directions (sees broken shapes).
+fn max_window_through(board: &Board, x: i32, y: i32, player: Cell) -> i32 {
+    DIRECTIONS
+        .iter()
+        .map(|&(dx, dy)| board.best_window_count(x, y, dx, dy, player))
+        .max()
+        .unwrap_or(0)
+}
+
 pub fn find_winning_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)> {
     scan_candidates(board, player, usize::MAX, |b, x, y, p| {
-        let (xi, yi) = (x as i32, y as i32);
-        DIRECTIONS.iter().any(|&(dx, dy)| b.count_consecutive(xi, yi, dx, dy, p) >= 5)
-            || b.captures(p) >= 5
+        max_line_through(b, x as i32, y as i32, p) >= 5 || b.captures(p) >= 5
     })
 }
 
 pub fn find_threat_moves(board: &mut Board, player: Cell, target_length: i32) -> Vec<(usize, usize)> {
     scan_candidates(board, player, 50, |b, x, y, p| {
-        let (xi, yi) = (x as i32, y as i32);
-        DIRECTIONS.iter().any(|&(dx, dy)| b.count_consecutive(xi, yi, dx, dy, p) >= target_length)
+        max_window_through(b, x as i32, y as i32, p) >= target_length
     })
 }
 
@@ -157,14 +163,8 @@ pub fn get_tactical_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)
         let xi = x as i32;
         let yi = y as i32;
         let captures = undo.captured.len();
-        let mut max_line = 0i32;
-        for &(dx, dy) in &DIRECTIONS {
-            let len = board.count_consecutive(xi, yi, dx, dy, player);
-            if len > max_line {
-                max_line = len;
-            }
-        }
-        let is_win = max_line >= 5 || board.captures(player) >= 5;
+        let max_line = max_window_through(board, xi, yi, player);
+        let is_win = max_line_through(board, xi, yi, player) >= 5 || board.captures(player) >= 5;
         board.undo_move(&undo);
 
         if captures > 0 || max_line >= 4 {
