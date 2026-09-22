@@ -1,13 +1,13 @@
 use std::time::Instant;
 
+use super::heuristic;
+use super::move_gen::{get_priority_moves, get_tactical_moves};
+use super::transposition::{NodeType, TranspositionTable};
 use crate::board::*;
 use crate::rules::{check_victory_fast, Victory};
-use super::heuristic;
-use super::transposition::{TranspositionTable, NodeType};
-use super::move_gen::{get_priority_moves, get_tactical_moves};
 
 const ASPIRATION_INIT_DELTA: i32 = 50;
-const ASPIRATION_MAX_DELTA:  i32 = 2000;
+const ASPIRATION_MAX_DELTA: i32 = 2000;
 const MAX_KILLER_DEPTH: usize = 30;
 const NULL_MOVE_R: i32 = 2;
 const NULL_MOVE_HASH_XOR: u64 = 0x9E3779B97F4A7C15;
@@ -111,19 +111,27 @@ impl MinimaxAI {
             };
 
             loop {
-                if self.is_timeout() { break 'outer; }
+                if self.is_timeout() {
+                    break 'outer;
+                }
 
                 match self.search_at_depth(board, &ordered_moves, depth, player, alpha, beta) {
                     None => break 'outer,
                     Some((mv, score)) => {
                         if delta > 0 && score <= alpha {
                             delta = delta.saturating_mul(2);
-                            if delta >= ASPIRATION_MAX_DELTA { (alpha, beta, delta) = (i32::MIN, i32::MAX, 0); }
-                            else                             { alpha = prev_score.unwrap().saturating_sub(delta); }
+                            if delta >= ASPIRATION_MAX_DELTA {
+                                (alpha, beta, delta) = (i32::MIN, i32::MAX, 0);
+                            } else {
+                                alpha = prev_score.unwrap().saturating_sub(delta);
+                            }
                         } else if delta > 0 && score >= beta {
                             delta = delta.saturating_mul(2);
-                            if delta >= ASPIRATION_MAX_DELTA { (alpha, beta, delta) = (i32::MIN, i32::MAX, 0); }
-                            else                             { beta = prev_score.unwrap().saturating_add(delta); }
+                            if delta >= ASPIRATION_MAX_DELTA {
+                                (alpha, beta, delta) = (i32::MIN, i32::MAX, 0);
+                            } else {
+                                beta = prev_score.unwrap().saturating_add(delta);
+                            }
                         } else {
                             if !self.is_timeout() {
                                 best_move = mv;
@@ -145,8 +153,11 @@ impl MinimaxAI {
         let tt_rate = self.tt.hits as f64 / self.nodes_evaluated.max(1) as f64 * 100.0;
         eprintln!(
             "  Depth: {} | Time: {}ms | Nodes: {} | TT hits: {} ({:.1}%)",
-            self.reached_depth, self.last_search_time_ms,
-            self.nodes_evaluated, self.tt.hits, tt_rate,
+            self.reached_depth,
+            self.last_search_time_ms,
+            self.nodes_evaluated,
+            self.tt.hits,
+            tt_rate,
         );
 
         best_move
@@ -161,23 +172,31 @@ impl MinimaxAI {
         mut alpha: i32,
         beta: i32,
     ) -> Option<((usize, usize), i32)> {
-        let mut best_move  = moves[0];
+        let mut best_move = moves[0];
         let mut best_value = i32::MIN;
 
         for &(x, y) in moves {
-            if self.is_timeout() { return None; }
+            if self.is_timeout() {
+                return None;
+            }
 
-            let undo  = heuristic::make_move_with_caches(board, x, y, player);
+            let undo = heuristic::make_move_with_caches(board, x, y, player);
             let value = self.minimax(board, depth - 1, alpha, beta, false, player, true);
             board.undo_move(&undo);
 
-            if value > best_value { best_value = value; best_move = (x, y); }
-            if value > alpha      { alpha = value; }
+            if value > best_value {
+                best_value = value;
+                best_move = (x, y);
+            }
+            if value > alpha {
+                alpha = value;
+            }
         }
 
         Some((best_move, best_value))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn minimax(
         &mut self,
         board: &mut Board,
@@ -207,31 +226,51 @@ impl MinimaxAI {
             return self.quiescence_search(board, alpha, beta, 3, is_maximizing, ai_player);
         }
 
-        let hash  = board.zobrist_hash;
+        let hash = board.zobrist_hash;
         let hash2 = board.zobrist_hash2;
         if let Some(cached) = self.tt.lookup(hash, hash2, depth, alpha, beta) {
             return cached;
         }
 
         let original_alpha = alpha;
-        let original_beta  = beta;
-        let current_player = if is_maximizing { ai_player } else { ai_player.opponent() };
+        let original_beta = beta;
+        let current_player = if is_maximizing {
+            ai_player
+        } else {
+            ai_player.opponent()
+        };
         let pidx = usize::from(!is_maximizing);
 
         // Null-move pruning: skip a turn to get a cheap lower/upper bound.
-        if allow_null_move && depth >= NULL_MOVE_R + 1 {
+        if allow_null_move && depth > NULL_MOVE_R {
             let old_turn = board.turn;
             let old_hash = board.zobrist_hash;
-            board.turn         = current_player.opponent();
+            board.turn = current_player.opponent();
             board.zobrist_hash ^= NULL_MOVE_HASH_XOR;
 
             let prune = if is_maximizing {
-                self.minimax(board, depth - NULL_MOVE_R - 1, beta - 1, beta, false, ai_player, false) >= beta
+                self.minimax(
+                    board,
+                    depth - NULL_MOVE_R - 1,
+                    beta - 1,
+                    beta,
+                    false,
+                    ai_player,
+                    false,
+                ) >= beta
             } else {
-                self.minimax(board, depth - NULL_MOVE_R - 1, alpha, alpha + 1, true,  ai_player, false) <= alpha
+                self.minimax(
+                    board,
+                    depth - NULL_MOVE_R - 1,
+                    alpha,
+                    alpha + 1,
+                    true,
+                    ai_player,
+                    false,
+                ) <= alpha
             };
 
-            board.turn         = old_turn;
+            board.turn = old_turn;
             board.zobrist_hash = old_hash;
 
             if prune {
@@ -240,7 +279,9 @@ impl MinimaxAI {
         }
 
         let mut moves = get_priority_moves(board, current_player);
-        if moves.is_empty() { return 0; }
+        if moves.is_empty() {
+            return 0;
+        }
 
         // Move ordering: TT move → killers → history sort.
         let mut insert_pos = 0;
@@ -275,15 +316,23 @@ impl MinimaxAI {
                 let v = if i == 0 {
                     self.minimax(board, depth - 1, alpha, beta, false, ai_player, true)
                 } else {
-                    let nw = self.minimax(board, depth - 1, alpha, alpha + 1, false, ai_player, true);
+                    let nw =
+                        self.minimax(board, depth - 1, alpha, alpha + 1, false, ai_player, true);
                     if nw > alpha && nw < beta {
                         self.minimax(board, depth - 1, alpha, beta, false, ai_player, true)
-                    } else { nw }
+                    } else {
+                        nw
+                    }
                 };
                 board.undo_move(&undo);
 
-                if v > best { best = v; best_move_found = Some((x, y)); }
-                if v > alpha { alpha = v; }
+                if v > best {
+                    best = v;
+                    best_move_found = Some((x, y));
+                }
+                if v > alpha {
+                    alpha = v;
+                }
                 if beta <= alpha {
                     self.update_cutoff_heuristics(d, x, y, pidx, depth);
                     break;
@@ -300,12 +349,19 @@ impl MinimaxAI {
                     let nw = self.minimax(board, depth - 1, beta - 1, beta, true, ai_player, true);
                     if nw < beta && nw > alpha {
                         self.minimax(board, depth - 1, alpha, beta, true, ai_player, true)
-                    } else { nw }
+                    } else {
+                        nw
+                    }
                 };
                 board.undo_move(&undo);
 
-                if v < best { best = v; best_move_found = Some((x, y)); }
-                if v < beta { beta = v; }
+                if v < best {
+                    best = v;
+                    best_move_found = Some((x, y));
+                }
+                if v < beta {
+                    beta = v;
+                }
                 if beta <= alpha {
                     self.update_cutoff_heuristics(d, x, y, pidx, depth);
                     break;
@@ -321,7 +377,8 @@ impl MinimaxAI {
         } else {
             NodeType::Exact
         };
-        self.tt.store(hash, hash2, depth, value, node_type, best_move_found);
+        self.tt
+            .store(hash, hash2, depth, value, node_type, best_move_found);
         value
     }
 
@@ -337,40 +394,70 @@ impl MinimaxAI {
         self.nodes_evaluated += 1;
         let stand_pat = heuristic::evaluate_position(board, ai_player);
 
-        if self.is_timeout() || max_depth <= 0 { return stand_pat; }
-
-        if is_maximizing {
-            if stand_pat >= beta  { return beta; }
-            if stand_pat > alpha  { alpha = stand_pat; }
-        } else {
-            if stand_pat <= alpha { return alpha; }
-            if stand_pat < beta   { beta = stand_pat; }
+        if self.is_timeout() || max_depth <= 0 {
+            return stand_pat;
         }
 
-        let current_player = if is_maximizing { ai_player } else { ai_player.opponent() };
+        if is_maximizing {
+            if stand_pat >= beta {
+                return beta;
+            }
+            if stand_pat > alpha {
+                alpha = stand_pat;
+            }
+        } else {
+            if stand_pat <= alpha {
+                return alpha;
+            }
+            if stand_pat < beta {
+                beta = stand_pat;
+            }
+        }
+
+        let current_player = if is_maximizing {
+            ai_player
+        } else {
+            ai_player.opponent()
+        };
         let tactical = get_tactical_moves(board, current_player);
-        if tactical.is_empty() { return stand_pat; }
+        if tactical.is_empty() {
+            return stand_pat;
+        }
 
         if is_maximizing {
             let mut best = stand_pat;
             for &(x, y) in tactical.iter().take(5) {
-                let undo  = heuristic::make_move_with_caches(board, x, y, current_player);
-                let score = self.quiescence_search(board, alpha, beta, max_depth - 1, false, ai_player);
+                let undo = heuristic::make_move_with_caches(board, x, y, current_player);
+                let score =
+                    self.quiescence_search(board, alpha, beta, max_depth - 1, false, ai_player);
                 board.undo_move(&undo);
-                if score > best  { best  = score; }
-                if score > alpha { alpha = score; }
-                if beta <= alpha { break; }
+                if score > best {
+                    best = score;
+                }
+                if score > alpha {
+                    alpha = score;
+                }
+                if beta <= alpha {
+                    break;
+                }
             }
             best
         } else {
             let mut best = stand_pat;
             for &(x, y) in tactical.iter().take(5) {
-                let undo  = heuristic::make_move_with_caches(board, x, y, current_player);
-                let score = self.quiescence_search(board, alpha, beta, max_depth - 1, true, ai_player);
+                let undo = heuristic::make_move_with_caches(board, x, y, current_player);
+                let score =
+                    self.quiescence_search(board, alpha, beta, max_depth - 1, true, ai_player);
                 board.undo_move(&undo);
-                if score < best { best = score; }
-                if score < beta { beta = score; }
-                if beta <= alpha { break; }
+                if score < best {
+                    best = score;
+                }
+                if score < beta {
+                    beta = score;
+                }
+                if beta <= alpha {
+                    break;
+                }
             }
             best
         }

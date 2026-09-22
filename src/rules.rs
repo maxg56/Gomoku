@@ -145,15 +145,27 @@ fn count_patterns_through(
 ) -> usize {
     let xi = x as i32;
     let yi = y as i32;
-    let n  = BOARD_SIZE as i32;
+    let n = BOARD_SIZE as i32;
     let mut count = 0usize;
 
-    if ((xi - win).max(0)..=xi).any(|c| detect(board, c, yi, 1, 0, player))          { count += 1; }
-    if ((yi - win).max(0)..=yi).any(|r| detect(board, xi, r, 0, 1, player))          { count += 1; }
-    if (0..=win).any(|o| { let (c,r) = (xi-win+o, yi-win+o); c>=0 && r>=0
-        && detect(board, c, r, 1, 1, player) })                                        { count += 1; }
-    if (0..=win).any(|o| { let (c,r) = (xi-win+o, yi+win-o); c>=0 && r>=0 && r<n
-        && detect(board, c, r, 1, -1, player) })                                       { count += 1; }
+    if ((xi - win).max(0)..=xi).any(|c| detect(board, c, yi, 1, 0, player)) {
+        count += 1;
+    }
+    if ((yi - win).max(0)..=yi).any(|r| detect(board, xi, r, 0, 1, player)) {
+        count += 1;
+    }
+    if (0..=win).any(|o| {
+        let (c, r) = (xi - win + o, yi - win + o);
+        c >= 0 && r >= 0 && detect(board, c, r, 1, 1, player)
+    }) {
+        count += 1;
+    }
+    if (0..=win).any(|o| {
+        let (c, r) = (xi - win + o, yi + win - o);
+        c >= 0 && r >= 0 && r < n && detect(board, c, r, 1, -1, player)
+    }) {
+        count += 1;
+    }
 
     count
 }

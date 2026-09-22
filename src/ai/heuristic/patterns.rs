@@ -1,5 +1,5 @@
-use std::sync::OnceLock;
 use crate::board::*;
+use std::sync::OnceLock;
 
 pub const SCORE_FIVE: i32 = 100_000;
 pub const SCORE_FOUR_OPEN: i32 = 50_000;
@@ -19,7 +19,7 @@ fn build_pattern_entry(idx: usize) -> i32 {
         tmp /= 3;
     }
 
-    if cells.iter().any(|&c| c == 2) {
+    if cells.contains(&2) {
         return 0;
     }
 
@@ -27,17 +27,24 @@ fn build_pattern_entry(idx: usize) -> i32 {
     let mut best_start = 0usize;
     let mut run = 0usize;
     let mut cur_start = 0usize;
-    for i in 0..5 {
-        if cells[i] == 1 {
-            if run == 0 { cur_start = i; }
+    for (i, &cell) in cells.iter().enumerate() {
+        if cell == 1 {
+            if run == 0 {
+                cur_start = i;
+            }
             run += 1;
-            if run > best_run { best_run = run; best_start = cur_start; }
+            if run > best_run {
+                best_run = run;
+                best_start = cur_start;
+            }
         } else {
             run = 0;
         }
     }
 
-    if best_run == 0 { return 0; }
+    if best_run == 0 {
+        return 0;
+    }
 
     let run_end = best_start + best_run;
     let left_open = best_start > 0;
@@ -58,8 +65,8 @@ fn build_pattern_entry(idx: usize) -> i32 {
 pub fn get_pattern_table() -> &'static [i32; 243] {
     PATTERN_TABLE.get_or_init(|| {
         let mut table = [0i32; 243];
-        for idx in 0..243 {
-            table[idx] = build_pattern_entry(idx);
+        for (idx, entry) in table.iter_mut().enumerate() {
+            *entry = build_pattern_entry(idx);
         }
         table
     })
@@ -73,7 +80,13 @@ fn window_key(board: &Board, sx: i32, sy: i32, dx: i32, dy: i32, player: Cell) -
         let nx = sx + dx * i;
         let ny = sy + dy * i;
         let cell = board.cells[ny as usize][nx as usize];
-        let enc: usize = if cell == player { 1 } else if cell == Cell::Empty { 0 } else { 2 };
+        let enc: usize = if cell == player {
+            1
+        } else if cell == Cell::Empty {
+            0
+        } else {
+            2
+        };
         key += enc * mult;
         mult *= 3;
     }
@@ -98,7 +111,11 @@ pub fn score_window_t(
             let ny = (sy + dy * i) as usize;
             board.cells[ny][nx] == player && board.is_capturable(nx, ny)
         });
-        if capturable { SCORE_FOUR_OPEN } else { ws }
+        if capturable {
+            SCORE_FOUR_OPEN
+        } else {
+            ws
+        }
     } else {
         ws
     }
@@ -111,7 +128,9 @@ pub fn eval_player_around(board: &Board, lx: i32, ly: i32, player: Cell) -> i32 
         for back in 0..5i32 {
             let sx = lx - back * dx;
             let sy = ly - back * dy;
-            if !Board::check_bounds(sx, sy, dx, dy, 5) { continue; }
+            if !Board::check_bounds(sx, sy, dx, dy, 5) {
+                continue;
+            }
             score += score_window_t(board, sx, sy, dx, dy, player, table);
         }
     }

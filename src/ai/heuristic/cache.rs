@@ -1,9 +1,12 @@
-use crate::board::*;
 use super::patterns::{eval_player_around, evaluate_player};
+use crate::board::*;
 
 #[inline]
 pub fn cache_idx(player: Cell) -> usize {
-    match player { Cell::Black => 0, _ => 1 }
+    match player {
+        Cell::Black => 0,
+        _ => 1,
+    }
 }
 
 pub struct ThreatCount {
@@ -56,7 +59,9 @@ fn capturable_in_area(board: &Board, cx: i32, cy: i32) -> [i32; 2] {
         for dx in -CAPTURABLE_RADIUS..=CAPTURABLE_RADIUS {
             let nx = cx + dx;
             let ny = cy + dy;
-            if !Board::in_bounds(nx, ny) { continue; }
+            if !Board::in_bounds(nx, ny) {
+                continue;
+            }
             let (ux, uy) = (nx as usize, ny as usize);
             let cell = board.cells[uy][ux];
             if cell != Cell::Empty && board.is_capturable(ux, uy) {
@@ -93,7 +98,10 @@ fn scan_line_threats(board: &Board, cx: i32, cy: i32, dx: i32, dy: i32, player: 
 
     let mut x = cx;
     let mut y = cy;
-    while Board::in_bounds(x - dx, y - dy) { x -= dx; y -= dy; }
+    while Board::in_bounds(x - dx, y - dy) {
+        x -= dx;
+        y -= dy;
+    }
 
     while Board::in_bounds(x, y) {
         if board.cells[y as usize][x as usize] == player {
@@ -144,7 +152,9 @@ pub fn count_threats(board: &Board, player: Cell) -> ThreatCount {
 
     for y in 0..BOARD_SIZE {
         for x in 0..BOARD_SIZE {
-            if board.cells[y][x] != player { continue; }
+            if board.cells[y][x] != player {
+                continue;
+            }
             let xi = x as i32;
             let yi = y as i32;
 
@@ -154,7 +164,9 @@ pub fn count_threats(board: &Board, player: Cell) -> ThreatCount {
                 let is_line_start = !Board::in_bounds(prev_x, prev_y)
                     || board.cells[prev_y as usize][prev_x as usize] != player;
 
-                if !is_line_start { continue; }
+                if !is_line_start {
+                    continue;
+                }
 
                 let count = board.count_consecutive(xi, yi, dx, dy, player);
                 let left_open = Board::in_bounds(prev_x, prev_y)
@@ -175,7 +187,11 @@ pub fn count_threats(board: &Board, player: Cell) -> ThreatCount {
         }
     }
 
-    ThreatCount { fours_open, fours_closed, threes_open }
+    ThreatCount {
+        fours_open,
+        fours_closed,
+        threes_open,
+    }
 }
 
 pub fn init_threat_cache(board: &mut Board) {
@@ -208,8 +224,8 @@ pub fn update_threat_cache(board: &mut Board, lx: i32, ly: i32, old_local: [[i32
 
 pub fn make_move_with_caches(board: &mut Board, x: usize, y: usize, player: Cell) -> MoveUndo {
     let (xi, yi) = (x as i32, y as i32);
-    let old_local  = local_scores(board, xi, yi);
-    let old_cap    = local_capturable(board, xi, yi);
+    let old_local = local_scores(board, xi, yi);
+    let old_cap = local_capturable(board, xi, yi);
     let old_threat = local_threat_counts(board, xi, yi);
     let undo = board.make_move(x, y, player);
     update_cache(board, xi, yi, old_local);

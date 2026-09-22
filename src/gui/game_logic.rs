@@ -1,10 +1,10 @@
 use std::time::Instant;
 
+use crate::ai::heuristic;
 use crate::board::*;
 use crate::rules::*;
-use crate::ai::heuristic;
 
-use super::{GomokuApp, GameMode};
+use super::{GameMode, GomokuApp};
 
 impl GomokuApp {
     pub(super) fn update_heuristic_scores(&mut self) {
@@ -36,7 +36,8 @@ impl GomokuApp {
         self.board.make_move(x, y, player);
 
         self.update_heuristic_scores();
-        self.score_history.push(self.heuristic_score_black - self.heuristic_score_white);
+        self.score_history
+            .push(self.heuristic_score_black - self.heuristic_score_white);
         self.timer_history.push(self.ai_timer_ms);
 
         let v = check_victory(&self.board);

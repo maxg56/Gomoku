@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use super::{GomokuApp, GameMode};
+use super::{GameMode, GomokuApp};
 
 impl eframe::App for GomokuApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {

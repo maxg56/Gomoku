@@ -1,11 +1,11 @@
-mod board;
-mod rules;
 mod ai;
-mod gui;
-#[cfg(test)]
-mod tests;
 #[cfg(test)]
 mod audit_tests;
+mod board;
+mod gui;
+mod rules;
+#[cfg(test)]
+mod tests;
 
 use gui::GomokuApp;
 

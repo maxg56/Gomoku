@@ -3,9 +3,9 @@ mod board_renderer;
 mod game_logic;
 mod sidebar;
 
+use crate::ai::MinimaxAI;
 use crate::board::*;
 use crate::rules::*;
-use crate::ai::MinimaxAI;
 
 /// Game mode
 #[derive(Clone, Copy, PartialEq)]

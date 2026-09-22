@@ -2,7 +2,7 @@ use eframe::egui;
 
 use crate::board::*;
 
-use super::{GomokuApp, GameMode};
+use super::{GameMode, GomokuApp};
 
 impl GomokuApp {
     pub(super) fn draw_board(&mut self, ui: &mut egui::Ui) {
@@ -69,22 +69,34 @@ impl GomokuApp {
                     egui::Pos2::new(pos, rect.min.y + padding),
                     egui::Pos2::new(pos, rect.min.y + board_size - padding),
                 ],
-                egui::Stroke::new(1.0, line_color),
+                egui::Stroke::new(1.0_f32, line_color),
             );
             painter.line_segment(
                 [
-                    egui::Pos2::new(rect.min.x + padding, rect.min.y + padding + i as f32 * cell_size),
-                    egui::Pos2::new(rect.min.x + board_size - padding, rect.min.y + padding + i as f32 * cell_size),
+                    egui::Pos2::new(
+                        rect.min.x + padding,
+                        rect.min.y + padding + i as f32 * cell_size,
+                    ),
+                    egui::Pos2::new(
+                        rect.min.x + board_size - padding,
+                        rect.min.y + padding + i as f32 * cell_size,
+                    ),
                 ],
-                egui::Stroke::new(1.0, line_color),
+                egui::Stroke::new(1.0_f32, line_color),
             );
         }
 
         // Star points (hoshi)
         let star_points = [
-            (3, 3), (3, 9), (3, 15),
-            (9, 3), (9, 9), (9, 15),
-            (15, 3), (15, 9), (15, 15),
+            (3, 3),
+            (3, 9),
+            (3, 15),
+            (9, 3),
+            (9, 9),
+            (9, 15),
+            (15, 3),
+            (15, 9),
+            (15, 15),
         ];
         for &(sx, sy) in &star_points {
             let cx = rect.min.x + padding + sx as f32 * cell_size;
@@ -100,7 +112,9 @@ impl GomokuApp {
         padding: f32,
         cell_size: f32,
     ) {
-        let Some((sx, sy)) = self.suggested_move else { return };
+        let Some((sx, sy)) = self.suggested_move else {
+            return;
+        };
         if self.mode != GameMode::HumanVsHuman || self.game_over {
             return;
         }
@@ -122,13 +136,7 @@ impl GomokuApp {
         );
     }
 
-    fn draw_stones(
-        &self,
-        painter: &egui::Painter,
-        rect: egui::Rect,
-        padding: f32,
-        cell_size: f32,
-    ) {
+    fn draw_stones(&self, painter: &egui::Painter, rect: egui::Rect, padding: f32, cell_size: f32) {
         let stone_radius = cell_size * 0.42;
         for y in 0..BOARD_SIZE {
             for x in 0..BOARD_SIZE {
@@ -140,8 +148,14 @@ impl GomokuApp {
                 let cy = rect.min.y + padding + y as f32 * cell_size;
 
                 let (fill, stroke_color) = match cell {
-                    Cell::Black => (egui::Color32::from_rgb(20, 20, 20), egui::Color32::from_rgb(0, 0, 0)),
-                    Cell::White => (egui::Color32::from_rgb(240, 240, 240), egui::Color32::from_rgb(180, 180, 180)),
+                    Cell::Black => (
+                        egui::Color32::from_rgb(20, 20, 20),
+                        egui::Color32::from_rgb(0, 0, 0),
+                    ),
+                    Cell::White => (
+                        egui::Color32::from_rgb(240, 240, 240),
+                        egui::Color32::from_rgb(180, 180, 180),
+                    ),
                     _ => continue,
                 };
 
@@ -149,7 +163,7 @@ impl GomokuApp {
                     egui::Pos2::new(cx, cy),
                     stone_radius,
                     fill,
-                    egui::Stroke::new(1.5, stroke_color),
+                    egui::Stroke::new(1.5_f32, stroke_color),
                 );
 
                 // Last move highlight
@@ -175,7 +189,9 @@ impl GomokuApp {
         if !response.clicked() || self.game_over || self.should_ai_play() {
             return;
         }
-        let Some(pointer) = response.interact_pointer_pos() else { return };
+        let Some(pointer) = response.interact_pointer_pos() else {
+            return;
+        };
 
         let fx = (pointer.x - rect.min.x - padding + cell_size / 2.0) / cell_size;
         let fy = (pointer.y - rect.min.y - padding + cell_size / 2.0) / cell_size;

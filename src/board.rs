@@ -293,7 +293,6 @@ impl Board {
 
     /// Undo a move
     pub fn undo_move(&mut self, undo: &MoveUndo) {
-
         // Restore captured stones
         for &(cx, cy, cell) in &undo.captured {
             self.cells[cy][cx] = cell;
@@ -359,7 +358,13 @@ impl Board {
                 continue;
             }
             let c = self.cells[ny as usize][nx as usize];
-            *slot = if c == player { 1 } else if c == Cell::Empty { 0 } else { -1 };
+            *slot = if c == player {
+                1
+            } else if c == Cell::Empty {
+                0
+            } else {
+                -1
+            };
         }
 
         let mut best = 0;

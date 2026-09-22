@@ -1,6 +1,6 @@
+use super::heuristic;
 use crate::board::*;
 use crate::rules::is_valid_move;
-use super::heuristic;
 
 const MAX_CANDIDATES: usize = 10;
 
@@ -28,8 +28,12 @@ pub fn get_candidate_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize
         })
         .collect();
 
-    scored.sort_by(|a, b| b.1.cmp(&a.1));
-    scored.into_iter().take(MAX_CANDIDATES).map(|(pos, _)| pos).collect()
+    scored.sort_by_key(|&(_, score)| std::cmp::Reverse(score));
+    scored
+        .into_iter()
+        .take(MAX_CANDIDATES)
+        .map(|(pos, _)| pos)
+        .collect()
 }
 
 /// Score a move tactically using make/undo on the shared mutable board.
@@ -111,7 +115,7 @@ fn scan_candidates(
             continue;
         }
         let undo = board.make_move(x, y, player);
-        let ok   = pred(board, x, y, player);
+        let ok = pred(board, x, y, player);
         board.undo_move(&undo);
         if ok {
             result.push((x, y));
@@ -144,7 +148,11 @@ pub fn find_winning_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)
     })
 }
 
-pub fn find_threat_moves(board: &mut Board, player: Cell, target_length: i32) -> Vec<(usize, usize)> {
+pub fn find_threat_moves(
+    board: &mut Board,
+    player: Cell,
+    target_length: i32,
+) -> Vec<(usize, usize)> {
     scan_candidates(board, player, 50, |b, x, y, p| {
         max_window_through(b, x as i32, y as i32, p) >= target_length
     })
@@ -177,6 +185,6 @@ pub fn get_tactical_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)
         }
     }
 
-    tactical.sort_by(|a, b| b.1.cmp(&a.1));
+    tactical.sort_by_key(|&(_, score)| std::cmp::Reverse(score));
     tactical.into_iter().map(|(pos, _)| pos).collect()
 }
