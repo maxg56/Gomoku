@@ -89,6 +89,38 @@ fn get_zobrist_table2() -> &'static [[[u64; 3]; BOARD_SIZE]; BOARD_SIZE] {
     })
 }
 
+/// Number of distinct capture-count keys per colour. Counts are clamped to
+/// `CAPTURE_KEYS - 1` (a game ends at 5 pairs, but a search may overshoot).
+const CAPTURE_KEYS: usize = 16;
+
+/// Zobrist keys for capture counts: `[hash_no][colour][pairs]`.
+/// `pairs == 0` maps to 0 so a capture-free position hashes like before.
+static ZOBRIST_CAPTURES: OnceLock<[[[u64; CAPTURE_KEYS]; 2]; 2]> = OnceLock::new();
+
+fn get_zobrist_captures() -> &'static [[[u64; CAPTURE_KEYS]; 2]; 2] {
+    ZOBRIST_CAPTURES.get_or_init(|| {
+        let mut rng = rand::thread_rng();
+        let mut keys = [[[0u64; CAPTURE_KEYS]; 2]; 2];
+        for per_hash in keys.iter_mut() {
+            for per_colour in per_hash.iter_mut() {
+                for key in per_colour.iter_mut().skip(1) {
+                    *key = rng.gen();
+                }
+            }
+        }
+        keys
+    })
+}
+
+/// Zobrist keys (primary, secondary) for `pairs` captured by colour `idx`
+/// (0 = Black, 1 = White).
+#[inline]
+fn capture_keys(idx: usize, pairs: u8) -> (u64, u64) {
+    let keys = get_zobrist_captures();
+    let n = (pairs as usize).min(CAPTURE_KEYS - 1);
+    (keys[0][idx][n], keys[1][idx][n])
+}
+
 /// Data needed to undo a move
 #[derive(Clone)]
 pub struct MoveUndo {
@@ -158,11 +190,15 @@ impl Board {
         board
     }
 
-    fn recompute_hash(&mut self) {
+    /// Recompute both Zobrist hashes from scratch (stones + capture counts).
+    /// Needed after editing `cells` or capture counts directly instead of via `make_move`.
+    pub fn recompute_hash(&mut self) {
         let table = get_zobrist_table();
         let table2 = get_zobrist_table2();
-        self.zobrist_hash = 0;
-        self.zobrist_hash2 = 0;
+        let (b1, b2) = capture_keys(0, self.black_captures);
+        let (w1, w2) = capture_keys(1, self.white_captures);
+        self.zobrist_hash = b1 ^ w1;
+        self.zobrist_hash2 = b2 ^ w2;
         for x in 0..BOARD_SIZE {
             for y in 0..BOARD_SIZE {
                 let c = self.cells[y][x];
@@ -277,11 +313,17 @@ impl Board {
         self.threat_cache_valid = false;
 
         // Update capture counts
-        let pairs = captured_positions.len() / 2;
-        match player {
-            Cell::Black => self.black_captures += pairs as u8,
-            Cell::White => self.white_captures += pairs as u8,
-            _ => {}
+        let pairs = (captured_positions.len() / 2) as u8;
+        if pairs > 0 {
+            let (idx, count) = match player {
+                Cell::Black => (0, &mut self.black_captures),
+                _ => (1, &mut self.white_captures),
+            };
+            let (old1, old2) = capture_keys(idx, *count);
+            *count += pairs;
+            let (new1, new2) = capture_keys(idx, *count);
+            self.zobrist_hash ^= old1 ^ new1;
+            self.zobrist_hash2 ^= old2 ^ new2;
         }
 
         self.move_count += 1;
@@ -455,5 +497,84 @@ impl Board {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod hash_tests {
+    use super::*;
+
+    /// Black at (5,9), White at (6,9),(7,9): Black playing (8,9) captures the pair.
+    fn capture_setup() -> Board {
+        let mut b = Board::new();
+        b.make_move(5, 9, Cell::Black);
+        b.make_move(6, 9, Cell::White);
+        b.make_move(10, 3, Cell::Black);
+        b.make_move(7, 9, Cell::White);
+        b
+    }
+
+    #[test]
+    fn hash_includes_capture_counts() {
+        let mut a = Board::new();
+        a.cells[9][9] = Cell::Black;
+        a.cells[9][10] = Cell::White;
+        a.recompute_hash();
+
+        let mut b = a.clone();
+        b.black_captures = 2;
+        b.recompute_hash();
+        assert_ne!(a.zobrist_hash, b.zobrist_hash);
+        assert_ne!(a.zobrist_hash2, b.zobrist_hash2);
+
+        let mut w = a.clone();
+        w.white_captures = 2;
+        w.recompute_hash();
+        assert_ne!(
+            w.zobrist_hash, b.zobrist_hash,
+            "colours must not share keys"
+        );
+        assert_ne!(w.zobrist_hash, a.zobrist_hash);
+    }
+
+    #[test]
+    fn capture_move_hash_matches_recompute_and_undo_restores() {
+        let mut b = capture_setup();
+        let (h1, h2) = (b.zobrist_hash, b.zobrist_hash2);
+
+        let undo = b.make_move(8, 9, Cell::Black);
+        assert_eq!(b.black_captures, 1);
+        assert_eq!(b.cells[9][6], Cell::Empty);
+
+        let mut fresh = b.clone();
+        fresh.recompute_hash();
+        assert_eq!(
+            b.zobrist_hash, fresh.zobrist_hash,
+            "incremental != recompute"
+        );
+        assert_eq!(b.zobrist_hash2, fresh.zobrist_hash2);
+
+        b.undo_move(&undo);
+        assert_eq!((b.zobrist_hash, b.zobrist_hash2), (h1, h2));
+        let mut fresh = b.clone();
+        fresh.recompute_hash();
+        assert_eq!((fresh.zobrist_hash, fresh.zobrist_hash2), (h1, h2));
+    }
+
+    #[test]
+    fn same_stones_after_capture_differ_by_hash() {
+        // Reach a position by capturing, then rebuild the same stones without captures.
+        let mut b = capture_setup();
+        b.make_move(8, 9, Cell::Black);
+
+        let mut same_stones = Board::new();
+        same_stones.cells = b.cells;
+        same_stones.recompute_hash();
+        assert_ne!(b.zobrist_hash, same_stones.zobrist_hash);
+
+        same_stones.black_captures = b.black_captures;
+        same_stones.recompute_hash();
+        assert_eq!(b.zobrist_hash, same_stones.zobrist_hash);
+        assert_eq!(b.zobrist_hash2, same_stones.zobrist_hash2);
     }
 }

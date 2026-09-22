@@ -11,6 +11,11 @@ const ASPIRATION_MAX_DELTA: i32 = 2000;
 const MAX_KILLER_DEPTH: usize = 30;
 const NULL_MOVE_R: i32 = 2;
 const NULL_MOVE_HASH_XOR: u64 = 0x9E3779B97F4A7C15;
+/// XORed into both TT keys when searching for White. Scores are stored from
+/// `ai_player`'s point of view and the evaluation is not antisymmetric, so an
+/// instance used for both colours (hotseat suggestions, self-play) must never
+/// read back an entry written for the other colour (issue #12).
+const PERSPECTIVE_KEY_WHITE: (u64, u64) = (0xD1B54A32D192ED03, 0x8CB92BA72F3D8DD7);
 
 pub struct MinimaxAI {
     pub max_depth: i32,
@@ -20,9 +25,19 @@ pub struct MinimaxAI {
     tt: TranspositionTable,
     killers: [[Option<(usize, usize)>; 2]; MAX_KILLER_DEPTH],
     history: [[[i32; BOARD_SIZE]; BOARD_SIZE]; 2],
+    /// Set as soon as the time (or node) budget is exceeded. Sticky for the
+    /// rest of the search: every node on the path back to the root sees it and
+    /// skips its TT store, so partial results never reach the table (issue #12).
+    aborted: bool,
+    /// Optional node budget (tests use it for deterministic aborts).
+    node_limit: u64,
+    /// XOR mask applied to the board hashes for TT access (see `PERSPECTIVE_KEY_WHITE`).
+    tt_key: (u64, u64),
     pub reached_depth: i32,
     pub last_search_time_ms: u64,
     pub last_nodes: u64,
+    /// Score of the last completed iteration, from the mover's point of view.
+    pub last_score: i32,
 }
 
 impl MinimaxAI {
@@ -35,21 +50,43 @@ impl MinimaxAI {
             tt: TranspositionTable::new(),
             killers: [[None; 2]; MAX_KILLER_DEPTH],
             history: [[[0; BOARD_SIZE]; BOARD_SIZE]; 2],
+            aborted: false,
+            node_limit: u64::MAX,
+            tt_key: (0, 0),
             reached_depth: 0,
             last_search_time_ms: 0,
             last_nodes: 0,
+            last_score: 0,
         }
+    }
+
+    /// Abort the search after `limit` nodes (in addition to the time limit).
+    #[cfg(test)]
+    pub fn set_node_limit(&mut self, limit: u64) {
+        self.node_limit = limit;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn tt(&self) -> &TranspositionTable {
+        &self.tt
     }
 
     pub fn get_best_move(&mut self, board: &Board) -> (usize, usize) {
         self.reset_search();
 
         let mut root = board.clone();
+        // Boards built by editing `cells` directly may carry a stale hash.
+        root.recompute_hash();
         heuristic::init_score_cache(&mut root);
         heuristic::init_capturable_cache(&mut root);
         heuristic::init_threat_cache(&mut root);
 
         let player = root.turn;
+        self.tt_key = if player == Cell::White {
+            PERSPECTIVE_KEY_WHITE
+        } else {
+            (0, 0)
+        };
         let moves = get_priority_moves(&mut root, player);
 
         if moves.is_empty() {
@@ -62,15 +99,24 @@ impl MinimaxAI {
     fn reset_search(&mut self) {
         self.start_time = Instant::now();
         self.nodes_evaluated = 0;
-        self.tt.clear();
+        self.aborted = false;
+        self.tt.new_search();
         self.killers = [[None; 2]; MAX_KILLER_DEPTH];
         self.history = [[[0; BOARD_SIZE]; BOARD_SIZE]; 2];
         self.reached_depth = 0;
     }
 
+    /// Returns true once the time or node budget is exhausted, and latches
+    /// `self.aborted` so the rest of the search unwinds without storing.
     #[inline]
-    fn is_timeout(&self) -> bool {
-        self.start_time.elapsed().as_millis() as u64 > self.time_limit_ms
+    fn check_abort(&mut self) -> bool {
+        if !self.aborted
+            && (self.nodes_evaluated > self.node_limit
+                || self.start_time.elapsed().as_millis() as u64 > self.time_limit_ms)
+        {
+            self.aborted = true;
+        }
+        self.aborted
     }
 
     /// Record a beta/alpha cutoff: update killers and history tables.
@@ -111,7 +157,7 @@ impl MinimaxAI {
             };
 
             loop {
-                if self.is_timeout() {
+                if self.check_abort() {
                     break 'outer;
                 }
 
@@ -133,7 +179,7 @@ impl MinimaxAI {
                                 beta = prev_score.unwrap().saturating_add(delta);
                             }
                         } else {
-                            if !self.is_timeout() {
+                            if !self.aborted {
                                 best_move = mv;
                                 prev_score = Some(score);
                                 self.reached_depth = depth;
@@ -160,6 +206,7 @@ impl MinimaxAI {
             tt_rate,
         );
 
+        self.last_score = prev_score.unwrap_or(0);
         best_move
     }
 
@@ -176,7 +223,7 @@ impl MinimaxAI {
         let mut best_value = i32::MIN;
 
         for &(x, y) in moves {
-            if self.is_timeout() {
+            if self.check_abort() {
                 return None;
             }
 
@@ -193,6 +240,9 @@ impl MinimaxAI {
             }
         }
 
+        if self.aborted {
+            return None;
+        }
         Some((best_move, best_value))
     }
 
@@ -209,8 +259,9 @@ impl MinimaxAI {
     ) -> i32 {
         self.nodes_evaluated += 1;
 
-        if self.is_timeout() {
-            return heuristic::evaluate_position(board, ai_player);
+        if self.check_abort() {
+            // The value is irrelevant: `aborted` makes every caller discard it.
+            return 0;
         }
 
         let victory = check_victory_fast(board);
@@ -226,8 +277,8 @@ impl MinimaxAI {
             return self.quiescence_search(board, alpha, beta, 3, is_maximizing, ai_player);
         }
 
-        let hash = board.zobrist_hash;
-        let hash2 = board.zobrist_hash2;
+        let hash = board.zobrist_hash ^ self.tt_key.0;
+        let hash2 = board.zobrist_hash2 ^ self.tt_key.1;
         if let Some(cached) = self.tt.lookup(hash, hash2, depth, alpha, beta) {
             return cached;
         }
@@ -273,6 +324,9 @@ impl MinimaxAI {
             board.turn = old_turn;
             board.zobrist_hash = old_hash;
 
+            if self.aborted {
+                return 0;
+            }
             if prune {
                 return if is_maximizing { beta } else { alpha };
             }
@@ -370,6 +424,11 @@ impl MinimaxAI {
             best
         };
 
+        // A timeout inside this subtree makes `value` meaningless: never store it.
+        if self.aborted {
+            return value;
+        }
+
         let node_type = if value >= original_beta {
             NodeType::LowerBound
         } else if value <= original_alpha {
@@ -394,7 +453,7 @@ impl MinimaxAI {
         self.nodes_evaluated += 1;
         let stand_pat = heuristic::evaluate_position(board, ai_player);
 
-        if self.is_timeout() || max_depth <= 0 {
+        if self.check_abort() || max_depth <= 0 {
             return stand_pat;
         }
 
@@ -461,5 +520,92 @@ impl MinimaxAI {
             }
             best
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A quiet middle-game position built with `make_move` (Black to move).
+    fn midgame() -> Board {
+        let mut b = Board::new();
+        for &(x, y) in &[
+            (9, 9),
+            (10, 10),
+            (9, 10),
+            (10, 9),
+            (8, 11),
+            (11, 8),
+            (7, 9),
+            (12, 12),
+        ] {
+            b.make_move(x, y, b.turn);
+        }
+        b
+    }
+
+    #[test]
+    fn new_ai_does_not_allocate_tt() {
+        let ai = MinimaxAI::new(10, 500);
+        assert!(!ai.tt().is_allocated());
+    }
+
+    /// Issue #12: a node whose subtree was cut by the time/node budget must
+    /// not be stored. Iteration `depth` is aborted a few nodes into the first
+    /// root child, so no node of that iteration completes; the only nodes with
+    /// remaining depth `depth - 1` are the root children, hence none may be in
+    /// the table.
+    #[test]
+    fn tt_not_polluted_by_aborted_iteration() {
+        const DEPTH: i32 = 5;
+        let b = midgame();
+
+        let mut reference = MinimaxAI::new(DEPTH - 1, 600_000);
+        let reference_move = reference.get_best_move(&b);
+        let nodes_before_last_iteration = reference.last_nodes;
+
+        // Sanity check: a complete iteration does store root children at DEPTH - 1.
+        let mut full = MinimaxAI::new(DEPTH, 600_000);
+        full.get_best_move(&b);
+        assert_eq!(full.reached_depth, DEPTH);
+        assert!(full.tt().count_depth(DEPTH - 1) > 0);
+
+        let mut cut = MinimaxAI::new(DEPTH, 600_000);
+        cut.set_node_limit(nodes_before_last_iteration + 5);
+        let mv = cut.get_best_move(&b);
+        assert_eq!(
+            cut.reached_depth,
+            DEPTH - 1,
+            "last iteration must be aborted"
+        );
+        assert_eq!(
+            cut.tt().count_depth(DEPTH - 1),
+            0,
+            "an aborted node was stored in the TT"
+        );
+        // The aborted iteration is discarded: result equals the reference one.
+        assert_eq!(mv, reference_move);
+    }
+
+    /// Issue #12: a single instance used for both colours (hotseat
+    /// suggestions) must give the same answer as a fresh instance.
+    #[test]
+    fn same_ai_for_black_then_white_is_consistent() {
+        let before = midgame();
+        let black_move = MinimaxAI::new(4, 600_000).get_best_move(&before);
+        let mut after = before.clone();
+        after.make_move(black_move.0, black_move.1, Cell::Black);
+        assert_eq!(after.turn, Cell::White);
+
+        let mut fresh = MinimaxAI::new(4, 600_000);
+        let fresh_move = fresh.get_best_move(&after);
+        let fresh_score = fresh.last_score;
+
+        let mut shared = MinimaxAI::new(4, 600_000);
+        shared.get_best_move(&before); // fills the TT from Black's perspective
+        let shared_move = shared.get_best_move(&after);
+        assert_eq!(shared_move, fresh_move);
+        assert_eq!(shared.last_score, fresh_score);
     }
 }
