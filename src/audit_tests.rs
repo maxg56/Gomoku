@@ -161,6 +161,7 @@ fn audit_selfplay_depth() {
     let mut ai = MinimaxAI::new(15, 450);
     let mut depths = vec![];
     let mut times = vec![];
+    let mut nodes = vec![];
     for _ in 0..30 {
         if check_victory(&b) != Victory::None {
             break;
@@ -169,14 +170,17 @@ fn audit_selfplay_depth() {
         let (x, y) = ai.get_best_move(&b);
         times.push(t.elapsed().as_millis());
         depths.push(ai.reached_depth);
+        nodes.push(ai.last_nodes);
         b.make_move(x, y, b.turn);
     }
     eprintln!("depths: {:?}", depths);
     eprintln!("times : {:?}", times);
     eprintln!(
-        "avg time {} ms, min depth {}",
+        "avg time {} ms, min depth {}, avg depth {:.1}, {} nodes/s",
         times.iter().sum::<u128>() / times.len() as u128,
-        depths.iter().min().unwrap()
+        depths.iter().min().unwrap(),
+        depths.iter().sum::<i32>() as f64 / depths.len() as f64,
+        nodes.iter().sum::<u64>() * 1000 / times.iter().sum::<u128>().max(1) as u64
     );
 }
 
@@ -212,9 +216,112 @@ fn audit_priority_moves_far_end() {
     }
     b.cells[2][2] = Cell::White;
     b.turn = Cell::Black;
-    eprintln!(
-        "priority moves: {:?}",
-        get_priority_moves(&mut b, Cell::Black)
+    let moves = get_priority_moves(&mut b, Cell::Black);
+    eprintln!("priority moves: {:?}", moves);
+    assert_eq!(
+        moves,
+        vec![(9, 9)],
+        "immediate win must be the only priority move"
+    );
+}
+
+// Issue #7: `scan_candidates` used to stop after the first 50 nearby cells (30 for
+// tactical moves) in board scan order, so anything on the lower rows was invisible
+// once ~10 stones were scattered on the board.
+
+/// Scatter stones on rows 2 and 9 so that `find_nearby_moves(2)` returns far more
+/// than 50 cells, all of them scanned before row 14.
+fn issue7_board_with_many_candidates() -> Board {
+    let mut b = Board::new();
+    for x in (0..BOARD_SIZE).step_by(2) {
+        b.cells[2][x] = Cell::Black;
+        b.cells[9][x] = Cell::Black;
+    }
+    b
+}
+
+#[test]
+fn audit_issue7_threat_moves_see_bottom_of_board() {
+    use crate::ai::move_gen::find_threat_moves;
+    let mut b = issue7_board_with_many_candidates();
+    // white open three on row 14: (4,14) and (8,14) both make a four
+    for i in 5..8 {
+        b.cells[14][i] = Cell::White;
+    }
+    b.turn = Cell::White;
+    assert!(
+        b.find_nearby_moves(2).len() > 50,
+        "test needs > 50 candidates"
+    );
+    let threats = find_threat_moves(&mut b, Cell::White, 4);
+    eprintln!("4-threats: {:?}", threats);
+    assert!(threats.contains(&(4, 14)));
+    assert!(threats.contains(&(8, 14)));
+}
+
+#[test]
+fn audit_issue7_priority_moves_defend_bottom_open_three() {
+    use crate::ai::move_gen::get_priority_moves;
+    let mut b = issue7_board_with_many_candidates();
+    // white open three on row 15: black must consider (4,15) / (8,15)
+    for i in 5..8 {
+        b.cells[15][i] = Cell::White;
+    }
+    b.turn = Cell::Black;
+    let moves = get_priority_moves(&mut b, Cell::Black);
+    eprintln!("priority moves: {:?}", moves);
+    assert!(
+        moves.contains(&(4, 15)),
+        "defending the open three must be a priority move"
+    );
+    assert!(
+        moves.contains(&(8, 15)),
+        "defending the open three must be a priority move"
+    );
+}
+
+#[test]
+fn audit_issue7_tactical_moves_see_bottom_capture() {
+    use crate::ai::move_gen::get_tactical_moves;
+    let mut b = issue7_board_with_many_candidates();
+    // row 16: B W W _  → black captures at (7,16)
+    b.cells[16][4] = Cell::Black;
+    b.cells[16][5] = Cell::White;
+    b.cells[16][6] = Cell::White;
+    b.turn = Cell::Black;
+    assert!(
+        b.find_nearby_moves(2).len() > 30,
+        "test needs > 30 candidates"
+    );
+    let tactical = get_tactical_moves(&mut b, Cell::Black);
+    eprintln!("tactical moves: {:?}", tactical);
+    assert!(tactical.contains(&(7, 16)));
+}
+
+#[test]
+fn audit_issue7_three_threats_are_ranked_not_scan_ordered() {
+    use crate::ai::move_gen::get_priority_moves;
+    let mut b = Board::new();
+    // No 4-threat for either side, so get_priority_moves reaches the 3-threat
+    // branch. Row 1 holds black pairs spaced far enough apart that no 5-window
+    // sees two of them: > 5 cells scanned first each make a plain three.
+    for x in [0, 1, 6, 7, 12, 13, 17, 18] {
+        b.cells[1][x] = Cell::Black;
+    }
+    // Row 15: (8,15) makes a three AND captures the white pair above it.
+    b.cells[15][9] = Cell::Black;
+    b.cells[15][10] = Cell::Black;
+    b.cells[12][8] = Cell::Black;
+    b.cells[13][8] = Cell::White;
+    b.cells[14][8] = Cell::White;
+    b.turn = Cell::Black;
+    let moves = get_priority_moves(&mut b, Cell::Black);
+    eprintln!("priority moves: {:?}", moves);
+    assert!(moves.len() <= 5);
+    assert_eq!(
+        moves[0],
+        (8, 15),
+        "three + capture on row 15 must outrank the plain threes of row 1"
     );
 }
 

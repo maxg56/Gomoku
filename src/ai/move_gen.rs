@@ -3,6 +3,8 @@ use crate::board::*;
 use crate::rules::is_valid_move;
 
 const MAX_CANDIDATES: usize = 10;
+/// Number of own 3-threats kept at a node (ranked by tactical score, not scan order).
+const MAX_THREE_THREATS: usize = 5;
 
 /// Generate candidate moves sorted by tactical score.
 pub fn get_candidate_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)> {
@@ -94,30 +96,45 @@ pub fn get_priority_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)
 
     let threats3 = find_threat_moves(board, player, 3);
     if !threats3.is_empty() {
-        return threats3.into_iter().take(5).collect();
+        return top_by_tactical_score(board, threats3, player, MAX_THREE_THREATS);
     }
 
     get_candidate_moves(board, player)
 }
 
+/// Keep the `n` best moves of `moves` according to `score_move_tactically`.
+fn top_by_tactical_score(
+    board: &mut Board,
+    moves: Vec<(usize, usize)>,
+    player: Cell,
+    n: usize,
+) -> Vec<(usize, usize)> {
+    let mut scored: Vec<((usize, usize), i32)> = moves
+        .into_iter()
+        .map(|(x, y)| ((x, y), score_move_tactically(board, x, y, player)))
+        .collect();
+    scored.sort_by_key(|&(_, score)| std::cmp::Reverse(score));
+    scored.into_iter().take(n).map(|(pos, _)| pos).collect()
+}
+
 /// Filter candidates that satisfy `pred` after the move is applied.
-/// `limit` caps the number of candidates explored (`usize::MAX` = unlimited).
+///
+/// Every nearby cell is examined: truncating `find_nearby_moves` by scan order
+/// silently dropped threats at the bottom of the board (issue #7). To keep a full
+/// scan cheap, the predicate (make/undo + a few line reads) runs first and the
+/// expensive `is_valid_move` (board clone + double-three scan) only runs on the
+/// handful of cells that pass it.
 fn scan_candidates(
     board: &mut Board,
     player: Cell,
-    limit: usize,
     pred: impl Fn(&Board, usize, usize, Cell) -> bool,
 ) -> Vec<(usize, usize)> {
-    let candidates: Vec<_> = board.find_nearby_moves(2).into_iter().take(limit).collect();
     let mut result = Vec::new();
-    for (x, y) in candidates {
-        if !is_valid_move(board, x, y, player) {
-            continue;
-        }
+    for (x, y) in board.find_nearby_moves(2) {
         let undo = board.make_move(x, y, player);
         let ok = pred(board, x, y, player);
         board.undo_move(&undo);
-        if ok {
+        if ok && is_valid_move(board, x, y, player) {
             result.push((x, y));
         }
     }
@@ -143,7 +160,7 @@ fn max_window_through(board: &Board, x: i32, y: i32, player: Cell) -> i32 {
 }
 
 pub fn find_winning_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)> {
-    scan_candidates(board, player, usize::MAX, |b, x, y, p| {
+    scan_candidates(board, player, |b, x, y, p| {
         max_line_through(b, x as i32, y as i32, p) >= 5 || b.captures(p) >= 5
     })
 }
@@ -153,20 +170,17 @@ pub fn find_threat_moves(
     player: Cell,
     target_length: i32,
 ) -> Vec<(usize, usize)> {
-    scan_candidates(board, player, 50, |b, x, y, p| {
+    scan_candidates(board, player, |b, x, y, p| {
         max_window_through(b, x as i32, y as i32, p) >= target_length
     })
 }
 
-/// Get only tactical moves (captures and 4-threats) for quiescence search.
+/// Get only tactical moves (captures and 4-threats) for quiescence search,
+/// best first. All nearby cells are scanned (see `scan_candidates`).
 pub fn get_tactical_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)> {
-    let candidates = board.find_nearby_moves(2);
     let mut tactical: Vec<((usize, usize), i32)> = Vec::new();
 
-    for (x, y) in candidates.into_iter().take(30) {
-        if !is_valid_move(board, x, y, player) {
-            continue;
-        }
+    for (x, y) in board.find_nearby_moves(2) {
         let undo = board.make_move(x, y, player);
         let xi = x as i32;
         let yi = y as i32;
@@ -175,7 +189,7 @@ pub fn get_tactical_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)
         let is_win = max_line_through(board, xi, yi, player) >= 5 || board.captures(player) >= 5;
         board.undo_move(&undo);
 
-        if captures > 0 || max_line >= 4 {
+        if (captures > 0 || max_line >= 4) && is_valid_move(board, x, y, player) {
             let score = if is_win {
                 1_000_000
             } else {
