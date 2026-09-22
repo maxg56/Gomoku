@@ -407,7 +407,7 @@ fn make_move_with_caches_exact(
 /// consistent with a full recomputation. `Board::undo_move` restores the
 /// caches from the snapshot stored in the returned `MoveUndo`.
 pub fn make_move_with_caches(board: &mut Board, x: usize, y: usize, player: Cell) -> MoveUndo {
-    let captured = board.find_captures_at(x, y, player);
+    let captured = board.find_captures(x, y, player);
     // Any existing five-window scores at least SCORE_FOUR_OPEN (capturable
     // five), so below that threshold no untouched five can change score.
     let with_fives = board.score_cache_valid

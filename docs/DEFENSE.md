@@ -177,7 +177,7 @@ La case vide de plus dans les deux premières formes impose qu'il reste de la pl
 
 1. Case hors plateau ou occupée : coup illégal.
 2. On clone le plateau et on pose la pierre.
-3. **Exception de capture** : si la pose capture au moins une paire (`find_captures_at`), le coup est **légal**, même s'il crée un double-trois.
+3. **Exception de capture** : si la pose capture au moins une paire (`find_captures`), le coup est **légal**, même s'il crée un double-trois.
 4. Sinon, `count_patterns_through(..., win = 6, is_free_three)` teste les 4 directions (horizontale, verticale, diagonale, anti-diagonale). Pour chacune, on cherche un motif de `FREE_THREES` à toutes les positions de départ de `pos − 6` à `pos`. La direction compte au plus 1.
 5. Si **plus d'une direction** contient un free-three, c'est un double-trois : le coup est **interdit**.
 
@@ -243,7 +243,7 @@ Objectif du sujet : moins de 500 ms en moyenne par coup et profondeur ≥ 10.
 | `check_victory_fast` | `rules.rs` | Test de victoire limité aux lignes du dernier coup (≤ 20 fenêtres). |
 | Profil release : `opt-level=3`, LTO, `codegen-units=1` | `Cargo.toml` | Optimisation à l'édition de liens. |
 
-Absent : **pas de parallélisme**. `rayon` est une dépendance mais n'est pas utilisé (#18). Pas de bitboards.
+Absent : **pas de parallélisme**. Pas de `rayon`. Pas de bitboards.
 
 ### 5.2 Mesurer (ne pas citer de chiffres sans les avoir mesurés sur la machine de soutenance)
 

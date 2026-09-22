@@ -165,6 +165,16 @@ mod tests {
     }
 
     #[test]
+    fn hotseat_suggests_center_for_first_move() {
+        let mut app = GomokuApp::with_ais([None, None, None, small_ai()]);
+        app.mode = GameMode::HumanVsHuman;
+        assert!(app.needs_suggestion());
+        app.schedule_ai_searches();
+        assert!(!app.worker.is_searching(AiSlot::Suggestion));
+        assert_eq!(app.suggested_move, Some((BOARD_SIZE / 2, BOARD_SIZE / 2)));
+    }
+
+    #[test]
     fn hotseat_suggestion_discarded_when_board_changes() {
         let mut app = GomokuApp::with_ais([None, None, None, small_ai()]);
         app.mode = GameMode::HumanVsHuman;

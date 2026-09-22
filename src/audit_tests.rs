@@ -208,7 +208,7 @@ fn audit_cache_exact_random_games_with_captures() {
             let capturing: Vec<(usize, usize)> = legal
                 .iter()
                 .copied()
-                .filter(|&(x, y)| !b.find_captures_at(x, y, player).is_empty())
+                .filter(|&(x, y)| !b.find_captures(x, y, player).is_empty())
                 .collect();
             let (x, y) = if !capturing.is_empty() && rng.gen_bool(0.8) {
                 capturing[rng.gen_range(0..capturing.len())]

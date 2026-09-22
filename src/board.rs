@@ -226,14 +226,9 @@ impl Board {
         Self::in_bounds(x, y) && Self::in_bounds(ex, ey)
     }
 
-    /// Find all captures when placing `player` at (x,y) - public version
-    pub fn find_captures_at(&self, x: usize, y: usize, player: Cell) -> Vec<(usize, usize)> {
-        self.find_captures(x, y, player)
-    }
-
     /// Find all captures when placing `player` at (x,y)
     /// Returns list of (cx, cy) positions that get captured
-    fn find_captures(&self, x: usize, y: usize, player: Cell) -> Vec<(usize, usize)> {
+    pub fn find_captures(&self, x: usize, y: usize, player: Cell) -> Vec<(usize, usize)> {
         let opponent = player.opponent();
         let mut captures = Vec::new();
         let xi = x as i32;

@@ -2,7 +2,13 @@ use crate::board::*;
 use std::sync::OnceLock;
 
 pub const SCORE_FIVE: i32 = 100_000;
+/// Open four (both ends free). Not produced by the 5-cell pattern table:
+/// a 5-cell window cannot see the ends of a four, so every four scores a flat
+/// 25 000 there. Used by `quick_move_score` (move ordering, which scans the
+/// real line ends) and as the downgraded value of a capturable five.
 pub const SCORE_FOUR_OPEN: i32 = 50_000;
+/// Closed four (one end free). Like `SCORE_FOUR_OPEN`, only used by
+/// `quick_move_score`; the pattern table does not distinguish it (see #19).
 pub const SCORE_FOUR_CLOSED: i32 = 8_000;
 pub const SCORE_THREE_OPEN: i32 = 5_000;
 pub const SCORE_THREE_CLOSED: i32 = 200;

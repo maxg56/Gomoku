@@ -34,7 +34,6 @@ fn test_five_in_a_row_horizontal() {
     for i in 0..5 {
         board.cells[9][5 + i] = Cell::Black;
     }
-    board.turn = Cell::Black; // Black just moved, so turn should be opponent
     board.turn = Cell::White; // After black's move, it's white's turn
     let v = check_victory(&board);
     assert_eq!(v, Victory::Win(Cell::Black));

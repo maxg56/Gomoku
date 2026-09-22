@@ -78,10 +78,7 @@ impl GomokuApp {
 
     /// Hotseat mode wants a move suggestion that is not computed yet.
     pub(super) fn needs_suggestion(&self) -> bool {
-        self.mode == GameMode::HumanVsHuman
-            && !self.game_over
-            && self.board.move_count > 0
-            && self.suggested_move.is_none()
+        self.mode == GameMode::HumanVsHuman && !self.game_over && self.suggested_move.is_none()
     }
 
     /// An AI move search for the current position is running.
@@ -129,7 +126,14 @@ impl GomokuApp {
     pub(super) fn schedule_ai_searches(&mut self) {
         let slot = match self.ai_move_slot() {
             Some(slot) => slot,
-            None if self.needs_suggestion() => AiSlot::Suggestion,
+            None if self.needs_suggestion() => {
+                if self.board.move_count == 0 {
+                    // Black's opening move: no search needed, suggest the center.
+                    self.suggested_move = Some((BOARD_SIZE / 2, BOARD_SIZE / 2));
+                    return;
+                }
+                AiSlot::Suggestion
+            }
             None => return,
         };
         if self.worker.is_searching(slot) {

@@ -183,7 +183,7 @@ pub fn is_valid_move(board: &Board, x: usize, y: usize, player: Cell) -> bool {
     test_board.cells[y][x] = player;
 
     // Captures exempt from forbidden-move rules (per project spec)
-    let captures = test_board.find_captures_at(x, y, player);
+    let captures = test_board.find_captures(x, y, player);
     if !captures.is_empty() {
         return true;
     }

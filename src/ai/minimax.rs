@@ -196,14 +196,14 @@ impl MinimaxAI {
 
         self.last_search_time_ms = self.start_time.elapsed().as_millis() as u64;
         self.last_nodes = self.nodes_evaluated;
-        let tt_rate = self.tt.hits as f64 / self.nodes_evaluated.max(1) as f64 * 100.0;
+        #[cfg(feature = "debug")]
         eprintln!(
             "  Depth: {} | Time: {}ms | Nodes: {} | TT hits: {} ({:.1}%)",
             self.reached_depth,
             self.last_search_time_ms,
             self.nodes_evaluated,
             self.tt.hits,
-            tt_rate,
+            self.tt.hits as f64 / self.nodes_evaluated.max(1) as f64 * 100.0,
         );
 
         self.last_score = prev_score.unwrap_or(0);

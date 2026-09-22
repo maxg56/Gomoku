@@ -38,7 +38,7 @@ cargo run --release   # équivalent sans passer par le Makefile
 
 Le binaire s'appelle **`Gomoku`** (`[[bin]]` dans `Cargo.toml`). Le profil release active `opt-level = 3`, `lto = true` et `codegen-units = 1`.
 
-Dépendances (`Cargo.toml`) : `eframe 0.31` (egui n'est pas une dépendance directe, il est réexporté par `eframe::egui`), `rand 0.8` pour les clés Zobrist et `rayon 1.10`. `rayon` est déclaré mais **n'est pas utilisé** pour l'instant (#18).
+Dépendances (`Cargo.toml`) : `eframe 0.31` (egui n'est pas une dépendance directe, il est réexporté par `eframe::egui`), et `rand 0.8` pour les clés Zobrist. La feature cargo `debug` (`cargo run --release --features debug`) affiche sur stderr les statistiques de chaque recherche (profondeur, temps, nœuds, hits TT).
 
 ---
 
@@ -123,7 +123,7 @@ Limites connues :
 - Caches incrémentaux faux après une capture (#11).
 - La clé TT ne tient compte ni des captures ni du joueur au trait, et un timeout pollue la table (#12).
 - Chaque `MinimaxAI` alloue sa propre TT. La GUI en crée 4, soit environ 384 Mo (#15).
-- La recherche n'est pas parallélisée : `rayon` n'est pas utilisé.
+- La recherche n'est pas parallélisée.
 
 ---
 
@@ -143,7 +143,7 @@ La fenêtre fait 900×650 au départ (800×600 au minimum). Le plateau est à ga
 - **AI Timer** : durée du dernier calcul de l'IA en ms. La couleur est verte sous 300 ms, orange jusqu'à 500 ms, rouge au-delà. En dessous : profondeur atteinte, nœuds explorés et numéro du coup.
 - **Advantage** : courbe de l'évaluation heuristique (Noir − Blanc) au fil de la partie.
 - **AI Time / move** : historique des temps de calcul, avec une ligne de repère à 500 ms.
-- **Debug mode** (case à cocher) : score heuristique de chaque joueur, avantage, trois et quatres ouverts détectés, coup suggéré en coordonnées `A1`–`T19` (sans la lettre I).
+- **Debug mode** (case à cocher) : score heuristique de chaque joueur, avantage, trois ouverts, quatres ouverts et quatres fermés détectés, coup suggéré en coordonnées `A1`–`T19` (sans la lettre I).
 - Choix du **mode de jeu** et bouton **New Game**.
 
 Sur `main`, l'IA calcule dans le thread de l'interface, qui se fige donc pendant la réflexion (jusqu'à environ 450 ms). Le timer affiche la durée du dernier coup. Le calcul en arrière-plan avec un timer en direct est en cours dans la PR #25 (issue #14).

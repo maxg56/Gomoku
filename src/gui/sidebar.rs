@@ -1,5 +1,6 @@
 use eframe::egui;
 
+use crate::ai::heuristic;
 use crate::board::*;
 
 use super::ai_worker::AiSlot;
@@ -164,16 +165,13 @@ impl GomokuApp {
 
         // Threats
         ui.label(egui::RichText::new("Threats").strong());
-        let black_threats = count_threats(&self.board, Cell::Black);
-        let white_threats = count_threats(&self.board, Cell::White);
-        ui.label(format!(
-            "Black: {} open-3, {} open-4",
-            black_threats.0, black_threats.1
-        ));
-        ui.label(format!(
-            "White: {} open-3, {} open-4",
-            white_threats.0, white_threats.1
-        ));
+        for (name, player) in [("Black", Cell::Black), ("White", Cell::White)] {
+            let t = heuristic::count_threats(&self.board, player);
+            ui.label(format!(
+                "{}: {} open-3, {} open-4, {} closed-4",
+                name, t.threes_open, t.fours_open, t.fours_closed
+            ));
+        }
 
         // Suggested move
         if let Some((sx, sy)) = self.suggested_move {
@@ -401,39 +399,4 @@ impl GomokuApp {
             self.reset();
         }
     }
-}
-
-/// Count threats (open-3s, open-4s) for a player
-fn count_threats(board: &Board, player: Cell) -> (i32, i32) {
-    let mut open_threes = 0;
-    let mut open_fours = 0;
-
-    for y in 0..BOARD_SIZE {
-        for x in 0..BOARD_SIZE {
-            if board.cells[y][x] != player {
-                continue;
-            }
-            for &(dx, dy) in &DIRECTIONS {
-                let consecutive = board.count_consecutive(x as i32, y as i32, dx, dy, player);
-                if consecutive == 3 || consecutive == 4 {
-                    let before_x = x as i32 - dx;
-                    let before_y = y as i32 - dy;
-                    let after_x = x as i32 + consecutive * dx;
-                    let after_y = y as i32 + consecutive * dy;
-                    let before_open = Board::in_bounds(before_x, before_y)
-                        && board.cells[before_y as usize][before_x as usize] == Cell::Empty;
-                    let after_open = Board::in_bounds(after_x, after_y)
-                        && board.cells[after_y as usize][after_x as usize] == Cell::Empty;
-
-                    if consecutive == 3 && before_open && after_open {
-                        open_threes += 1;
-                    } else if consecutive == 4 && (before_open || after_open) {
-                        open_fours += 1;
-                    }
-                }
-            }
-        }
-    }
-
-    (open_threes, open_fours)
 }
