@@ -1,22 +1,18 @@
+use std::time::Duration;
+
 use eframe::egui;
 
-use super::{GameMode, GomokuApp};
+use super::GomokuApp;
+
+/// Repaint interval while a background search is running (~60 fps live timer).
+const THINKING_REPAINT: Duration = Duration::from_millis(16);
 
 impl eframe::App for GomokuApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if self.should_ai_play() && !self.ai_thinking {
-            self.ai_thinking = true;
-            match self.mode {
-                GameMode::AIVsAI => self.play_ai_vs_ai_move(),
-                GameMode::HumanVsAI { .. } => self.play_ai_move(),
-                _ => {}
-            }
-            self.ai_thinking = false;
-
-            if self.mode == GameMode::AIVsAI && !self.game_over {
-                ctx.request_repaint();
-            }
-        }
+        // The AI never runs on the UI thread: collect finished searches,
+        // then start the next one if needed.
+        self.process_ai_events();
+        self.schedule_ai_searches();
 
         egui::SidePanel::right("sidebar")
             .min_width(220.0)
@@ -29,5 +25,11 @@ impl eframe::App for GomokuApp {
         egui::CentralPanel::default().show(ctx, |ui| {
             self.draw_board(ui);
         });
+
+        // Keep polling while a search runs (live timer, result pickup) or when
+        // one must be started (e.g. right after "New Game" in AI vs AI mode).
+        if self.worker.has_pending() || self.should_ai_play() || self.needs_suggestion() {
+            ctx.request_repaint_after(THINKING_REPAINT);
+        }
     }
 }

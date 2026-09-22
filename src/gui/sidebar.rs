@@ -2,6 +2,7 @@ use eframe::egui;
 
 use crate::board::*;
 
+use super::ai_worker::AiSlot;
 use super::{GameMode, GomokuApp};
 
 impl GomokuApp {
@@ -91,19 +92,44 @@ impl GomokuApp {
 
     fn draw_ai_timer(&self, ui: &mut egui::Ui) {
         ui.label(egui::RichText::new("AI Timer").strong());
-        let timer_color = if self.ai_timer_ms > 500 {
+        // Live elapsed time while a search runs, otherwise the last result.
+        let current = self.worker.current_search();
+        let timer_ms = match current {
+            Some((_, elapsed)) => elapsed.as_millis() as u64,
+            None => self.ai_timer_ms,
+        };
+        let timer_color = if timer_ms > 500 {
             egui::Color32::from_rgb(255, 60, 60)
-        } else if self.ai_timer_ms > 300 {
+        } else if timer_ms > 300 {
             egui::Color32::from_rgb(255, 180, 0)
         } else {
             egui::Color32::from_rgb(0, 200, 80)
         };
-        ui.colored_label(
-            timer_color,
-            egui::RichText::new(format!("{} ms", self.ai_timer_ms))
-                .size(18.0)
-                .strong(),
-        );
+        ui.horizontal(|ui| {
+            ui.colored_label(
+                timer_color,
+                egui::RichText::new(format!("{} ms", timer_ms))
+                    .size(18.0)
+                    .strong(),
+            );
+            match current {
+                Some((AiSlot::Suggestion, _)) => {
+                    ui.spinner();
+                    ui.label("Suggesting…");
+                }
+                Some(_) => {
+                    ui.spinner();
+                    ui.label("Thinking…");
+                }
+                // AI to move but its search has not started yet (e.g. waiting
+                // for the AI instance to come back from a stale search).
+                None if self.should_ai_play() => {
+                    ui.spinner();
+                    ui.label("Thinking…");
+                }
+                None => {}
+            }
+        });
         ui.label(format!(
             "Depth: {} | Nodes: {}",
             self.ai_depth_reached, self.ai_nodes

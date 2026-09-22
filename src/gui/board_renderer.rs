@@ -186,7 +186,8 @@ impl GomokuApp {
         padding: f32,
         cell_size: f32,
     ) {
-        if !response.clicked() || self.game_over || self.should_ai_play() {
+        // Clicks are ignored while the AI is to move / searching.
+        if !response.clicked() || self.game_over || self.should_ai_play() || self.ai_thinking() {
             return;
         }
         let Some(pointer) = response.interact_pointer_pos() else {

@@ -1,24 +1,15 @@
-use std::time::Instant;
-
 use crate::ai::heuristic;
+use crate::ai::MinimaxAI;
 use crate::board::*;
 use crate::rules::*;
 
-use super::{GameMode, GomokuApp};
+use super::ai_worker::{AiEvent, AiSlot};
+use super::{new_ai, GameMode, GomokuApp};
 
 impl GomokuApp {
     pub(super) fn update_heuristic_scores(&mut self) {
         self.heuristic_score_black = heuristic::evaluate_position(&self.board, Cell::Black);
         self.heuristic_score_white = heuristic::evaluate_position(&self.board, Cell::White);
-    }
-
-    pub(super) fn compute_suggestion(&mut self) {
-        if self.game_over || self.board.move_count == 0 {
-            self.suggested_move = None;
-            return;
-        }
-        let (x, y) = self.suggestion_ai.get_best_move(&self.board);
-        self.suggested_move = Some((x, y));
     }
 
     pub(super) fn play_move(&mut self, x: usize, y: usize) {
@@ -34,6 +25,10 @@ impl GomokuApp {
         }
 
         self.board.make_move(x, y, player);
+        // The position changed: any running search (e.g. a hotseat
+        // suggestion) now refers to an outdated board.
+        self.worker.invalidate();
+        self.suggested_move = None;
 
         self.update_heuristic_scores();
         self.score_history
@@ -49,7 +44,6 @@ impl GomokuApp {
                 Victory::Win(Cell::White) => String::from("White wins!"),
                 _ => String::new(),
             };
-            self.suggested_move = None;
             return;
         }
 
@@ -58,47 +52,94 @@ impl GomokuApp {
             Cell::White => String::from("White's turn"),
             _ => String::new(),
         };
+    }
 
-        if self.mode == GameMode::HumanVsHuman {
-            self.compute_suggestion();
+    fn ai_slot_mut(&mut self, slot: AiSlot) -> &mut Option<Box<MinimaxAI>> {
+        match slot {
+            AiSlot::Main => &mut self.ai,
+            AiSlot::Black => &mut self.ai_black,
+            AiSlot::White => &mut self.ai_white,
+            AiSlot::Suggestion => &mut self.suggestion_ai,
         }
     }
 
-    pub(super) fn play_ai_move(&mut self) {
-        if self.game_over {
-            return;
+    /// AI slot that must play the current move, if it is an AI's turn.
+    fn ai_move_slot(&self) -> Option<AiSlot> {
+        if !self.should_ai_play() {
+            return None;
         }
-
-        let start = Instant::now();
-        let (x, y) = self.ai.get_best_move(&self.board);
-        self.ai_timer_ms = start.elapsed().as_millis() as u64;
-        self.ai_depth_reached = self.ai.reached_depth;
-        self.ai_nodes = self.ai.last_nodes;
-
-        self.play_move(x, y);
+        match self.mode {
+            GameMode::HumanVsAI { .. } => Some(AiSlot::Main),
+            GameMode::AIVsAI if self.board.turn == Cell::Black => Some(AiSlot::Black),
+            GameMode::AIVsAI => Some(AiSlot::White),
+            GameMode::HumanVsHuman => None,
+        }
     }
 
-    pub(super) fn play_ai_vs_ai_move(&mut self) {
-        if self.game_over {
+    /// Hotseat mode wants a move suggestion that is not computed yet.
+    pub(super) fn needs_suggestion(&self) -> bool {
+        self.mode == GameMode::HumanVsHuman
+            && !self.game_over
+            && self.board.move_count > 0
+            && self.suggested_move.is_none()
+    }
+
+    /// An AI move search for the current position is running.
+    pub(super) fn ai_thinking(&self) -> bool {
+        self.worker.is_thinking()
+    }
+
+    /// Collect finished background searches and apply the non-stale ones.
+    pub(super) fn process_ai_events(&mut self) {
+        for event in self.worker.poll() {
+            match event {
+                AiEvent::Finished {
+                    slot,
+                    ai,
+                    generation,
+                    result,
+                } => {
+                    *self.ai_slot_mut(slot) = Some(ai);
+                    // Re-check the generation: a result applied earlier in
+                    // this loop may already have changed the position.
+                    let Some(r) = result.filter(|_| generation == self.worker.generation()) else {
+                        continue;
+                    };
+                    self.ai_timer_ms = r.elapsed_ms;
+                    self.ai_depth_reached = r.depth;
+                    self.ai_nodes = r.nodes;
+                    if slot == AiSlot::Suggestion {
+                        if self.needs_suggestion() {
+                            self.suggested_move = Some(r.mv);
+                        }
+                    } else if self.ai_move_slot() == Some(slot) {
+                        self.play_move(r.mv.0, r.mv.1);
+                    }
+                }
+                AiEvent::Lost { slot } => {
+                    // Worker thread died: recreate the AI so play can go on.
+                    *self.ai_slot_mut(slot) = Some(new_ai(slot));
+                    self.status_message = String::from("AI search failed, retrying");
+                }
+            }
+        }
+    }
+
+    /// Start the background search needed by the current state, if any.
+    pub(super) fn schedule_ai_searches(&mut self) {
+        let slot = match self.ai_move_slot() {
+            Some(slot) => slot,
+            None if self.needs_suggestion() => AiSlot::Suggestion,
+            None => return,
+        };
+        if self.worker.is_searching(slot) {
             return;
         }
-
-        let start = Instant::now();
-        let (x, y) = if self.board.turn == Cell::Black {
-            self.ai_black.get_best_move(&self.board)
-        } else {
-            self.ai_white.get_best_move(&self.board)
+        // The AI may still be busy with a stale search: wait for it.
+        let Some(ai) = self.ai_slot_mut(slot).take() else {
+            return;
         };
-        self.ai_timer_ms = start.elapsed().as_millis() as u64;
-        let current_ai = if self.board.turn == Cell::Black {
-            &self.ai_black
-        } else {
-            &self.ai_white
-        };
-        self.ai_depth_reached = current_ai.reached_depth;
-        self.ai_nodes = current_ai.last_nodes;
-
-        self.play_move(x, y);
+        self.worker.spawn(slot, ai, self.board.clone());
     }
 
     pub(super) fn should_ai_play(&self) -> bool {
