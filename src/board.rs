@@ -44,15 +44,6 @@ pub const FREE_THREES: [[u8; 6]; 4] = [
     [0, 1, 1, 0, 1, 0],
 ];
 
-/// Four patterns (5-cell windows): 4 player stones + 1 empty winning cell
-pub const FREE_FOURS: [[u8; 5]; 5] = [
-    [0, 1, 1, 1, 1], // _XXXX
-    [1, 0, 1, 1, 1], // X_XXX
-    [1, 1, 0, 1, 1], // XX_XX
-    [1, 1, 1, 0, 1], // XXX_X
-    [1, 1, 1, 1, 0], // XXXX_
-];
-
 /// Zobrist hashing table (lazily initialized, thread-safe)
 use std::sync::OnceLock;
 
@@ -132,6 +123,7 @@ pub struct MoveUndo {
     pub old_white_captures: u8,
     pub old_hash: u64,
     pub old_last_move: Option<(usize, usize)>,
+    pub old_prev_move: Option<(usize, usize)>,
     pub old_score_cache: [i32; 2],
     pub old_score_cache_valid: bool,
     pub old_capturable_cache: [i32; 2],
@@ -152,6 +144,10 @@ pub struct Board {
     pub zobrist_hash2: u64,
     pub move_count: u32,
     pub last_move: Option<(usize, usize)>,
+    /// Move played just before `last_move` (by the other player). Used by
+    /// `rules::check_victory_fast` to detect a breakable five that the
+    /// opponent failed to break on their turn.
+    pub prev_move: Option<(usize, usize)>,
     /// Incremental run-score cache: [black_score, white_score].
     /// Maintained by heuristic::update_cache after every make_move.
     pub score_cache: [i32; 2],
@@ -177,6 +173,7 @@ impl Board {
             zobrist_hash2: 0,
             move_count: 0,
             last_move: None,
+            prev_move: None,
             score_cache: [0; 2],
             score_cache_valid: false,
             capturable_cache: [0; 2],
@@ -284,6 +281,7 @@ impl Board {
             old_hash: self.zobrist_hash,
             old_hash2: self.zobrist_hash2,
             old_last_move: self.last_move,
+            old_prev_move: self.prev_move,
             old_score_cache: self.score_cache,
             old_score_cache_valid: self.score_cache_valid,
             old_capturable_cache: self.capturable_cache,
@@ -327,6 +325,7 @@ impl Board {
         }
 
         self.move_count += 1;
+        self.prev_move = self.last_move;
         self.last_move = Some((x, y));
         self.turn = player.opponent();
 
@@ -351,6 +350,7 @@ impl Board {
         self.move_count -= 1;
         self.turn = undo.player;
         self.last_move = undo.old_last_move;
+        self.prev_move = undo.old_prev_move;
         self.score_cache = undo.old_score_cache;
         self.score_cache_valid = undo.old_score_cache_valid;
         self.capturable_cache = undo.old_capturable_cache;

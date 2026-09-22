@@ -246,3 +246,216 @@ fn test_victory_fast() {
     }
     assert_eq!(check_victory_fast(&board), Victory::Win(Cell::Black));
 }
+
+// ---------------------------------------------------------------------------
+// Forbidden moves (issues #8 and #9)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn double_four_is_legal() {
+    // Horizontal and vertical threes that both become fours with (9,9).
+    let mut board = Board::new();
+    for i in 6..9 {
+        board.cells[9][i] = Cell::Black;
+        board.cells[i][9] = Cell::Black;
+    }
+    assert!(is_valid_move(&board, 9, 9, Cell::Black));
+}
+
+#[test]
+fn double_three_preexisting_free_three_on_same_line_is_legal() {
+    // Row 9: `_XXX__` at cols 3..8 already exists; (9,9) only creates the
+    // vertical free-three.
+    let mut board = Board::new();
+    for i in 4..7 {
+        board.cells[9][i] = Cell::Black;
+    }
+    board.cells[7][9] = Cell::Black;
+    board.cells[8][9] = Cell::Black;
+    assert!(is_valid_move(&board, 9, 9, Cell::Black));
+}
+
+#[test]
+fn three_against_board_edge_is_not_free() {
+    // Row 9: `|XXX_` (cols 0..3) is blocked by the edge.
+    let mut board = Board::new();
+    board.cells[9][0] = Cell::Black;
+    board.cells[9][1] = Cell::Black;
+    board.cells[7][2] = Cell::Black;
+    board.cells[8][2] = Cell::Black;
+    assert!(is_valid_move(&board, 2, 9, Cell::Black));
+}
+
+#[test]
+fn free_three_next_to_board_edge_counts() {
+    // Row 9: `|_XXX__` (cols 0..5) is a free-three; with the vertical one
+    // through (3,9) the move is a double-three.
+    let mut board = Board::new();
+    board.cells[9][1] = Cell::Black;
+    board.cells[9][2] = Cell::Black;
+    board.cells[7][3] = Cell::Black;
+    board.cells[8][3] = Cell::Black;
+    assert!(!is_valid_move(&board, 3, 9, Cell::Black));
+}
+
+#[test]
+fn split_free_three_counts() {
+    // Row 9: `_X_XX_` (cols 5..10) with the played stone at col 9.
+    let mut board = Board::new();
+    board.cells[9][6] = Cell::Black;
+    board.cells[9][8] = Cell::Black;
+    assert!(
+        is_valid_move(&board, 9, 9, Cell::Black),
+        "single free-three"
+    );
+
+    board.cells[7][9] = Cell::Black;
+    board.cells[8][9] = Cell::Black;
+    assert!(
+        !is_valid_move(&board, 9, 9, Cell::Black),
+        "split + vertical"
+    );
+}
+
+#[test]
+fn blocked_three_is_not_free() {
+    // Row 9: `O_XXX_O` (cols 5..11) cannot become an open four.
+    let mut board = Board::new();
+    board.cells[9][5] = Cell::White;
+    board.cells[9][7] = Cell::Black;
+    board.cells[9][8] = Cell::Black;
+    board.cells[9][11] = Cell::White;
+    board.cells[7][9] = Cell::Black;
+    board.cells[8][9] = Cell::Black;
+    assert!(is_valid_move(&board, 9, 9, Cell::Black));
+}
+
+#[test]
+fn double_three_with_capture_is_legal() {
+    let mut board = Board::new();
+    board.cells[9][8] = Cell::Black;
+    board.cells[9][10] = Cell::Black;
+    board.cells[8][9] = Cell::Black;
+    board.cells[10][9] = Cell::Black;
+    assert!(!is_valid_move(&board, 9, 9, Cell::Black));
+
+    // (9,9) now also captures the white pair (10,10),(11,11).
+    board.cells[10][10] = Cell::White;
+    board.cells[11][11] = Cell::White;
+    board.cells[12][12] = Cell::Black;
+    assert!(is_valid_move(&board, 9, 9, Cell::Black));
+}
+
+// ---------------------------------------------------------------------------
+// Endgame capture rule (issue #13)
+// ---------------------------------------------------------------------------
+
+/// Black completes row 9, cols 5..9, by playing (9,9). With `breakable`,
+/// (7,9) belongs to the black pair (7,9),(7,10) flanked by White at (7,11):
+/// White breaks the five by playing (7,8).
+fn endgame_five(breakable: bool) -> Board {
+    let mut board = Board::new();
+    for i in 5..9 {
+        board.cells[9][i] = Cell::Black;
+    }
+    if breakable {
+        board.cells[10][7] = Cell::Black;
+        board.cells[11][7] = Cell::White;
+    }
+    board.make_move(15, 15, Cell::White);
+    board.make_move(9, 9, Cell::Black);
+    board
+}
+
+#[test]
+fn endgame_breakable_five_is_not_a_win() {
+    let board = endgame_five(true);
+    assert_eq!(check_victory_fast(&board), Victory::None);
+    assert_eq!(check_victory(&board), Victory::None);
+}
+
+#[test]
+fn endgame_unbreakable_five_wins() {
+    let board = endgame_five(false);
+    assert_eq!(check_victory_fast(&board), Victory::Win(Cell::Black));
+    assert_eq!(check_victory(&board), Victory::Win(Cell::Black));
+}
+
+#[test]
+fn endgame_long_line_with_capturable_end_wins() {
+    // Six in a row where only the end stone (4,9) is capturable: removing it
+    // still leaves a five.
+    let mut board = Board::new();
+    for i in 4..9 {
+        board.cells[9][i] = Cell::Black;
+    }
+    board.cells[10][4] = Cell::Black;
+    board.cells[11][4] = Cell::White;
+    board.make_move(15, 15, Cell::White);
+    board.make_move(9, 9, Cell::Black);
+    assert_eq!(check_victory_fast(&board), Victory::Win(Cell::Black));
+    assert_eq!(check_victory(&board), Victory::Win(Cell::Black));
+}
+
+#[test]
+fn endgame_five_not_broken_wins_next_turn() {
+    let mut board = endgame_five(true);
+    board.make_move(0, 0, Cell::White);
+    assert_eq!(check_victory_fast(&board), Victory::Win(Cell::Black));
+    assert_eq!(check_victory(&board), Victory::Win(Cell::Black));
+}
+
+#[test]
+fn endgame_five_broken_by_capture() {
+    let mut board = endgame_five(true);
+    board.make_move(7, 8, Cell::White);
+    assert_eq!(board.white_captures, 1);
+    assert_eq!(board.cells[9][7], Cell::Empty);
+    assert_eq!(check_victory_fast(&board), Victory::None);
+    assert_eq!(check_victory(&board), Victory::None);
+}
+
+#[test]
+fn endgame_capture_that_does_not_break_the_five_loses() {
+    // Six in a row (cols 4..9) with two capturable stones: (4,9) with the pair
+    // (4,9),(4,10) and (6,9) with the pair (6,9),(6,10). Capturing the end
+    // pair (including the last black stone) leaves a five: Black still wins.
+    let mut board = Board::new();
+    for i in 5..10 {
+        board.cells[9][i] = Cell::Black;
+    }
+    board.cells[10][4] = Cell::Black;
+    board.cells[11][4] = Cell::White;
+    board.cells[10][6] = Cell::Black;
+    board.cells[11][6] = Cell::White;
+    board.make_move(15, 15, Cell::White);
+    board.make_move(4, 9, Cell::Black);
+    assert_eq!(check_victory_fast(&board), Victory::None);
+    assert_eq!(check_victory(&board), Victory::None);
+
+    board.make_move(4, 8, Cell::White);
+    assert_eq!(board.cells[9][4], Cell::Empty);
+    assert_eq!(check_victory_fast(&board), Victory::Win(Cell::Black));
+    assert_eq!(check_victory(&board), Victory::Win(Cell::Black));
+}
+
+#[test]
+fn endgame_opponent_at_four_pairs_must_play_the_capture() {
+    let mut board = endgame_five(true);
+    board.white_captures = 4;
+    // No immediate victory for White: the capture has not been played yet.
+    assert_eq!(check_victory_fast(&board), Victory::None);
+    assert_eq!(check_victory(&board), Victory::None);
+
+    board.make_move(7, 8, Cell::White);
+    assert_eq!(board.white_captures, 5);
+    assert_eq!(check_victory_fast(&board), Victory::Win(Cell::White));
+    assert_eq!(check_victory(&board), Victory::Win(Cell::White));
+}
+
+#[test]
+fn endgame_ai_breaks_breakable_five() {
+    let board = endgame_five(true);
+    let mut ai = MinimaxAI::new(6, 400);
+    assert_eq!(ai.get_best_move(&board), (7, 8));
+}

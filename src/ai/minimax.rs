@@ -4,7 +4,7 @@ use super::heuristic;
 use super::move_gen::{get_priority_moves, get_tactical_moves};
 use super::transposition::{NodeType, TranspositionTable};
 use crate::board::*;
-use crate::rules::{check_victory_fast, Victory};
+use crate::rules::{check_victory_fast, last_move_in_five, Victory};
 
 const ASPIRATION_INIT_DELTA: i32 = 50;
 const ASPIRATION_MAX_DELTA: i32 = 2000;
@@ -293,7 +293,8 @@ impl MinimaxAI {
         let pidx = usize::from(!is_maximizing);
 
         // Null-move pruning: skip a turn to get a cheap lower/upper bound.
-        if allow_null_move && depth > NULL_MOVE_R {
+        // Not after a breakable five: passing would hide the forced capture.
+        if allow_null_move && depth > NULL_MOVE_R && !last_move_in_five(board) {
             let old_turn = board.turn;
             let old_hash = board.zobrist_hash;
             board.turn = current_player.opponent();

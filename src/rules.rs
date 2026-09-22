@@ -57,11 +57,14 @@ pub fn check_victory(board: &Board) -> Victory {
                                 }
                             }
                             if can_break {
-                                // If capturing would give the opponent their 5th pair,
-                                // the opponent wins by capture instead of a draw.
-                                if board.captures(next_player) >= 4 {
-                                    return Victory::Win(next_player);
-                                }
+                                // The game goes on: the opponent must actually play the
+                                // breaking capture. If they do and it is their 5th pair,
+                                // the capture check above awards them the win on the next
+                                // call; if they play anything else, the alignment is still
+                                // on the board and wins on the next call (it is then
+                                // found for `next_player`, without the capture test).
+                                // We deliberately do NOT award an immediate victory to an
+                                // opponent at 4 pairs: the capture has not been played.
                                 return Victory::None;
                             }
                         }
@@ -127,58 +130,47 @@ fn is_free_three(board: &Board, x: i32, y: i32, dx: i32, dy: i32, player: Cell) 
         .any(|p| match_pattern(board, x, y, dx, dy, player, p))
 }
 
-fn is_four(board: &Board, x: i32, y: i32, dx: i32, dy: i32, player: Cell) -> bool {
-    FREE_FOURS
-        .iter()
-        .any(|p| match_pattern(board, x, y, dx, dy, player, p))
-}
-
 /// Count how many distinct directions through (x,y) contain a pattern matched
-/// by `detect` within a scanning window of `win` cells.
+/// by `detect`, where `len` is the pattern length.
+///
+/// Only windows that contain (x,y) are tested: a window of `len` cells contains
+/// (x,y) iff it starts between `len - 1` cells before it and (x,y) itself.
+/// Windows further back would detect patterns that already existed before the
+/// move instead of patterns created by it.
 fn count_patterns_through(
     board: &Board,
     x: usize,
     y: usize,
     player: Cell,
-    win: i32,
+    len: i32,
     detect: fn(&Board, i32, i32, i32, i32, Cell) -> bool,
 ) -> usize {
     let xi = x as i32;
     let yi = y as i32;
-    let n = BOARD_SIZE as i32;
-    let mut count = 0usize;
+    let span = len - 1;
 
-    if ((xi - win).max(0)..=xi).any(|c| detect(board, c, yi, 1, 0, player)) {
-        count += 1;
-    }
-    if ((yi - win).max(0)..=yi).any(|r| detect(board, xi, r, 0, 1, player)) {
-        count += 1;
-    }
-    if (0..=win).any(|o| {
-        let (c, r) = (xi - win + o, yi - win + o);
-        c >= 0 && r >= 0 && detect(board, c, r, 1, 1, player)
-    }) {
-        count += 1;
-    }
-    if (0..=win).any(|o| {
-        let (c, r) = (xi - win + o, yi + win - o);
-        c >= 0 && r >= 0 && r < n && detect(board, c, r, 1, -1, player)
-    }) {
-        count += 1;
-    }
-
-    count
+    DIRECTIONS
+        .iter()
+        .filter(|&&(dx, dy)| {
+            (0..=span).any(|back| detect(board, xi - dx * back, yi - dy * back, dx, dy, player))
+        })
+        .count()
 }
 
+/// `board` must already contain the stone played at (x,y).
 pub fn is_double_three_move(board: &Board, x: usize, y: usize, player: Cell) -> bool {
-    count_patterns_through(board, x, y, player, 6, is_free_three) > 1
+    count_patterns_through(
+        board,
+        x,
+        y,
+        player,
+        FREE_THREES[0].len() as i32,
+        is_free_three,
+    ) > 1
 }
 
-pub fn is_double_four_move(board: &Board, x: usize, y: usize, player: Cell) -> bool {
-    count_patterns_through(board, x, y, player, 4, is_four) > 1
-}
-
-/// Check if a move is valid (not double-three/double-four, unless it captures)
+/// Check if a move is valid (not a double-three, unless it captures).
+/// Double-fours (and four-threes) are legal: the subject only forbids double-threes.
 pub fn is_valid_move(board: &Board, x: usize, y: usize, player: Cell) -> bool {
     if x >= BOARD_SIZE || y >= BOARD_SIZE {
         return false;
@@ -197,15 +189,118 @@ pub fn is_valid_move(board: &Board, x: usize, y: usize, player: Cell) -> bool {
     }
 
     !is_double_three_move(&test_board, x, y, player)
-        && !is_double_four_move(&test_board, x, y, player)
 }
 
-/// Quick victory check used in the AI search (no endgame capture rule for speed).
+/// Five-or-more alignment status through a given stone.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum FiveStatus {
+    None,
+    /// Every alignment through the stone may be broken by a single capture.
+    Breakable,
+    /// At least one alignment contains 5 consecutive non-capturable stones.
+    Unbreakable,
+}
+
+/// Bounds of the run of `player` stones through (x,y) along (dx,dy):
+/// returns the first cell of the run and its length.
+fn run_through(board: &Board, x: i32, y: i32, dx: i32, dy: i32, player: Cell) -> (i32, i32, i32) {
+    let is_player = |cx: i32, cy: i32| {
+        Board::in_bounds(cx, cy) && board.cells[cy as usize][cx as usize] == player
+    };
+    let (mut sx, mut sy) = (x, y);
+    while is_player(sx - dx, sy - dy) {
+        sx -= dx;
+        sy -= dy;
+    }
+    let mut len = 1;
+    while is_player(sx + dx * len, sy + dy * len) {
+        len += 1;
+    }
+    (sx, sy, len)
+}
+
+/// Whether (x,y) (a `player` stone) belongs to an alignment of 5+, and whether
+/// the opponent could break it by capturing on their next move.
 ///
-/// When `board.last_move` is set, only the 4 directions through the last stone
-/// are checked — at most 4 × 5 = 20 `check_line` calls instead of scanning all
-/// 361 cells.  `last_move` is correctly saved/restored by `make_move`/`undo_move`,
-/// so this is safe inside the minimax tree.
+/// Conservative: an alignment is `Unbreakable` only if it contains 5 consecutive
+/// stones none of which is capturable. Otherwise it is `Breakable`, even if no
+/// single capture would actually break it; the search then simply continues
+/// one more ply and the five is confirmed by the `prev_move` check.
+fn five_status_through(board: &Board, x: usize, y: usize, player: Cell) -> FiveStatus {
+    let mut status = FiveStatus::None;
+    for &(dx, dy) in &DIRECTIONS {
+        let (sx, sy, len) = run_through(board, x as i32, y as i32, dx, dy, player);
+        if len < WIN_LINE as i32 {
+            continue;
+        }
+        let mut safe = 0;
+        for i in 0..len {
+            let (cx, cy) = ((sx + dx * i) as usize, (sy + dy * i) as usize);
+            if board.is_capturable(cx, cy) {
+                safe = 0;
+            } else {
+                safe += 1;
+                if safe >= WIN_LINE {
+                    return FiveStatus::Unbreakable;
+                }
+            }
+        }
+        status = FiveStatus::Breakable;
+    }
+    status
+}
+
+/// Whether the stone at `board.last_move` is part of an alignment of 5+.
+/// Once `check_victory_fast` returned `None`, such a five is a breakable one:
+/// the player to move must break it by a capture or lose.
+pub fn last_move_in_five(board: &Board) -> bool {
+    let Some((lx, ly)) = board.last_move else {
+        return false;
+    };
+    let cell = board.cells[ly][lx];
+    cell != Cell::Empty && has_five_through(board, lx, ly, cell)
+}
+
+/// Whether (x,y) belongs to an alignment of 5+ `player` stones (no capture test).
+pub fn has_five_through(board: &Board, x: usize, y: usize, player: Cell) -> bool {
+    DIRECTIONS.iter().any(|&(dx, dy)| {
+        run_through(board, x as i32, y as i32, dx, dy, player).2 >= WIN_LINE as i32
+    })
+}
+
+/// Whether an alignment of 5+ `player` stones goes through (x,y), or through a
+/// neighbour of (x,y) if that stone has since been captured.
+///
+/// A captured pair can never lie along the run of a five (the flanking stone
+/// would have to be inside the run), so when the stone at (x,y) was captured
+/// out of a longer run, what is left of that run touches (x,y).
+pub fn has_five_around(board: &Board, x: usize, y: usize, player: Cell) -> bool {
+    if board.cells[y][x] == player {
+        return has_five_through(board, x, y, player);
+    }
+    let (xi, yi) = (x as i32, y as i32);
+    DIRECTIONS.iter().any(|&(dx, dy)| {
+        [1, -1].iter().any(|&s| {
+            let (nx, ny) = (xi + dx * s, yi + dy * s);
+            Board::in_bounds(nx, ny)
+                && board.cells[ny as usize][nx as usize] == player
+                && run_through(board, nx, ny, dx, dy, player).2 >= WIN_LINE as i32
+        })
+    })
+}
+
+/// Quick victory check used in the AI search, including the endgame capture rule.
+///
+/// When `board.last_move` is set, only the lines through the last two stones are
+/// checked instead of scanning all 361 cells. `last_move` and `prev_move` are
+/// saved/restored by `make_move`/`undo_move`, so this is safe inside the minimax
+/// tree.
+///
+/// - A five made by the last move wins only if the opponent cannot break it by a
+///   capture. If it is breakable, the search continues so the opponent can try
+///   (a capture that is their 5th pair then wins via the capture count).
+/// - A five through `prev_move` still on the board means the opponent just had
+///   their chance to break it and did not: its owner wins.
 pub fn check_victory_fast(board: &Board) -> Victory {
     if board.black_captures >= 5 {
         return Victory::Win(Cell::Black);
@@ -219,17 +314,17 @@ pub fn check_victory_fast(board: &Board) -> Victory {
         if cell == Cell::Empty {
             return Victory::None;
         }
-        let lxi = lx as i32;
-        let lyi = ly as i32;
-        for &(dx, dy) in &DIRECTIONS {
-            // Try all starting positions that include (lx, ly) in a 5-line.
-            for back in 0..WIN_LINE as i32 {
-                let sx = lxi - dx * back;
-                let sy = lyi - dy * back;
-                if check_line(board, sx, sy, dx, dy, cell) {
-                    return Victory::Win(cell);
-                }
+
+        // Breakable five from the previous move that was not broken.
+        if let Some((px, py)) = board.prev_move {
+            let prev = cell.opponent();
+            if has_five_around(board, px, py, prev) {
+                return Victory::Win(prev);
             }
+        }
+
+        if five_status_through(board, lx, ly, cell) == FiveStatus::Unbreakable {
+            return Victory::Win(cell);
         }
         return Victory::None;
     }

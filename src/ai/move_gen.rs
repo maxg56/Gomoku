@@ -1,6 +1,6 @@
 use super::heuristic;
 use crate::board::*;
-use crate::rules::is_valid_move;
+use crate::rules::{has_five_around, is_valid_move, last_move_in_five};
 
 const MAX_CANDIDATES: usize = 10;
 /// Number of own 3-threats kept at a node (ranked by tactical score, not scan order).
@@ -71,6 +71,13 @@ fn score_move_tactically(board: &mut Board, x: usize, y: usize, player: Cell) ->
 /// Get priority moves (winning, blocking, threatening). All moves are valid.
 pub fn get_priority_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)> {
     let opponent = player.opponent();
+
+    // The opponent just completed a (breakable) five: only a capture that
+    // breaks it avoids losing, so search those first and only.
+    let breaking = find_five_breaking_moves(board, player);
+    if !breaking.is_empty() {
+        return breaking;
+    }
 
     let winning = find_winning_moves(board, player);
     if !winning.is_empty() {
@@ -157,6 +164,31 @@ fn max_window_through(board: &Board, x: i32, y: i32, player: Cell) -> i32 {
         .map(|&(dx, dy)| board.best_window_count(x, y, dx, dy, player))
         .max()
         .unwrap_or(0)
+}
+
+/// Captures that break the five the opponent just completed (endgame capture
+/// rule), or win by reaching 5 pairs. Empty when the last move made no five,
+/// so the common case costs only a few line reads.
+fn find_five_breaking_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)> {
+    let opponent = player.opponent();
+    let Some((lx, ly)) = board.last_move else {
+        return Vec::new();
+    };
+    if board.cells[ly][lx] != opponent || !last_move_in_five(board) {
+        return Vec::new();
+    }
+    let mut result = Vec::new();
+    for (x, y) in board.find_nearby_moves(2) {
+        let undo = board.make_move(x, y, player);
+        let broken = !undo.captured.is_empty()
+            && (board.captures(player) >= 5 || !has_five_around(board, lx, ly, opponent));
+        board.undo_move(&undo);
+        // Capturing moves are always legal (exempt from the double-three rule).
+        if broken {
+            result.push((x, y));
+        }
+    }
+    result
 }
 
 pub fn find_winning_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)> {

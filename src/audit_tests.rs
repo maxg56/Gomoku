@@ -101,9 +101,8 @@ fn audit_preexisting_three_counted() {
     assert!(ok, "move creates only ONE new free-three; must be legal");
 }
 
-// 3. Double-four forbidden by is_valid_move
+// 3. Double-four used to be forbidden by is_valid_move (issue #8, fixed)
 #[test]
-#[ignore = "issue #8: double-four wrongly forbidden"]
 fn audit_double_four_forbidden() {
     let mut b = Board::new();
     for i in 6..9 {
@@ -447,8 +446,8 @@ fn audit_ai_misses_far_end_win_when_threat_elsewhere() {
     assert_eq!(mv, (9, 9));
 }
 
+// Issue #9 (fixed): free-three windows used to start 6 cells back and miss (x,y).
 #[test]
-#[ignore = "issue #9: free-three window off-by-one"]
 fn audit_double_three_off_by_one() {
     let mut b = Board::new();
     // row 9: col 3 empty, cols 4,5,6 black, cols 7,8 empty, placed stone at col 9
