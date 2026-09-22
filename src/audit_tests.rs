@@ -121,9 +121,8 @@ fn audit_double_four_forbidden() {
     );
 }
 
-// 4. Incremental caches drift after capture
+// 4. Incremental caches must stay exact after a capture (issue #11)
 #[test]
-#[ignore = "issue #11: incremental caches drift after capture"]
 fn audit_cache_drift_after_capture() {
     let mut b = Board::new();
     // White pair at (6,9),(7,9), black at (8,9); black plays (5,9) → captures
@@ -140,6 +139,8 @@ fn audit_cache_drift_after_capture() {
     heuristic::init_capturable_cache(&mut b);
     heuristic::init_threat_cache(&mut b);
     let _undo = heuristic::make_move_with_caches(&mut b, 5, 9, Cell::Black);
+    assert_eq!(b.cells[9][6], Cell::Empty, "setup must trigger a capture");
+    assert_eq!(b.cells[9][7], Cell::Empty, "setup must trigger a capture");
     let inc_score = b.score_cache;
     let inc_threat = b.threat_cache;
     let inc_cap = b.capturable_cache;
@@ -151,6 +152,105 @@ fn audit_cache_drift_after_capture() {
     eprintln!("capt   inc={:?} full={:?}", inc_cap, b.capturable_cache);
     assert_eq!(inc_score, b.score_cache);
     assert_eq!(inc_threat, b.threat_cache);
+    assert_eq!(inc_cap, b.capturable_cache);
+}
+
+/// Full recomputation of every incremental cache, for comparison.
+fn full_caches(b: &Board) -> ([i32; 2], [i32; 2], [[i32; 3]; 2]) {
+    let mut fresh = b.clone();
+    heuristic::init_score_cache(&mut fresh);
+    heuristic::init_capturable_cache(&mut fresh);
+    heuristic::init_threat_cache(&mut fresh);
+    (
+        fresh.score_cache,
+        fresh.capturable_cache,
+        fresh.threat_cache,
+    )
+}
+
+fn assert_caches_exact(b: &Board, ctx: &str) {
+    let (score, cap, threat) = full_caches(b);
+    assert_eq!(b.score_cache, score, "score_cache drift {ctx}");
+    assert_eq!(b.capturable_cache, cap, "capturable_cache drift {ctx}");
+    assert_eq!(b.threat_cache, threat, "threat_cache drift {ctx}");
+}
+
+// Property test for issue #11: random legal games (biased towards captures)
+// played with `make_move_with_caches`; after every move and every undo the
+// incremental caches must equal a full recomputation.
+#[test]
+fn audit_cache_exact_random_games_with_captures() {
+    use rand::rngs::StdRng;
+    use rand::{Rng, SeedableRng};
+
+    let mut rng = StdRng::seed_from_u64(0x60_4D_0C_11);
+    let mut total_captures = 0usize;
+    let mut total_moves = 0usize;
+
+    for game in 0..40 {
+        let mut b = Board::new();
+        heuristic::init_score_cache(&mut b);
+        heuristic::init_capturable_cache(&mut b);
+        heuristic::init_threat_cache(&mut b);
+        let mut history = Vec::new();
+        let mut snapshots = Vec::new();
+
+        for ply in 0..120 {
+            let player = b.turn;
+            // Keep games compact so captures actually happen.
+            let legal: Vec<(usize, usize)> = b
+                .find_nearby_moves(1)
+                .into_iter()
+                .filter(|&(x, y)| is_valid_move(&b, x, y, player))
+                .collect();
+            if legal.is_empty() {
+                break;
+            }
+            let capturing: Vec<(usize, usize)> = legal
+                .iter()
+                .copied()
+                .filter(|&(x, y)| !b.find_captures_at(x, y, player).is_empty())
+                .collect();
+            let (x, y) = if !capturing.is_empty() && rng.gen_bool(0.8) {
+                capturing[rng.gen_range(0..capturing.len())]
+            } else {
+                legal[rng.gen_range(0..legal.len())]
+            };
+
+            snapshots.push((b.cells, b.score_cache, b.capturable_cache, b.threat_cache));
+            let undo = heuristic::make_move_with_caches(&mut b, x, y, player);
+            total_moves += 1;
+            total_captures += undo.captured.len() / 2;
+            assert_caches_exact(&b, &format!("after game {game} ply {ply} move ({x},{y})"));
+            history.push(undo);
+
+            // Occasionally undo right away to exercise undo mid-game.
+            if rng.gen_bool(0.1) {
+                let undo = history.pop().unwrap();
+                b.undo_move(&undo);
+                let snap = snapshots.pop().unwrap();
+                assert!(b.cells == snap.0, "board not restored by undo");
+                assert_eq!(
+                    (b.score_cache, b.capturable_cache, b.threat_cache),
+                    (snap.1, snap.2, snap.3)
+                );
+                assert_caches_exact(&b, &format!("after undo game {game} ply {ply}"));
+            }
+        }
+
+        // Unwind the whole game, checking each intermediate position.
+        while let Some(undo) = history.pop() {
+            b.undo_move(&undo);
+            let snap = snapshots.pop().unwrap();
+            assert!(b.cells == snap.0, "board not restored by undo");
+            assert_caches_exact(&b, &format!("while unwinding game {game}"));
+        }
+    }
+
+    assert!(
+        total_captures >= 50,
+        "test must exercise captures (got {total_captures} in {total_moves} moves)"
+    );
 }
 
 // 5. Depth reached in self-play
