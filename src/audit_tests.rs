@@ -155,7 +155,7 @@ fn audit_cache_drift_after_capture() {
 }
 
 /// Full recomputation of every incremental cache, for comparison.
-fn full_caches(b: &Board) -> ([i32; 2], [i32; 2], [[i32; 3]; 2]) {
+fn full_caches(b: &Board) -> ([i32; 2], [i32; 2], [[i32; THREAT_KINDS]; 2]) {
     let mut fresh = b.clone();
     heuristic::init_score_cache(&mut fresh);
     heuristic::init_capturable_cache(&mut fresh);

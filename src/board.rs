@@ -28,6 +28,9 @@ impl Cell {
     }
 }
 
+/// Number of threat classes tracked per player in `Board::threat_cache`.
+pub const THREAT_KINDS: usize = 4;
+
 /// The 4 main directions (we check both signs for each)
 pub const DIRECTIONS: [(i32, i32); 4] = [
     (1, 0),  // Horizontal
@@ -129,7 +132,7 @@ pub struct MoveUndo {
     pub old_capturable_cache: [i32; 2],
     pub old_capturable_cache_valid: bool,
     pub old_hash2: u64,
-    pub old_threat_cache: [[i32; 3]; 2],
+    pub old_threat_cache: [[i32; THREAT_KINDS]; 2],
     pub old_threat_cache_valid: bool,
 }
 
@@ -148,17 +151,18 @@ pub struct Board {
     /// `rules::check_victory_fast` to detect a breakable five that the
     /// opponent failed to break on their turn.
     pub prev_move: Option<(usize, usize)>,
-    /// Incremental run-score cache: [black_score, white_score].
-    /// Maintained by heuristic::update_cache after every make_move.
+    /// Incremental positional-score cache: [black_score, white_score].
+    /// Maintained by heuristic::make_move_with_caches.
     pub score_cache: [i32; 2],
     pub score_cache_valid: bool,
     /// Incremental capturable-stone cache: [black_capturable, white_capturable].
-    /// Maintained by heuristic::update_capturable_cache after every make_move.
+    /// Maintained by heuristic::make_move_with_caches.
     pub capturable_cache: [i32; 2],
     pub capturable_cache_valid: bool,
-    /// Incremental threat cache: [player_idx][fours_open, fours_closed, threes_open].
-    /// Maintained by heuristic::update_threat_cache after every make_move.
-    pub threat_cache: [[i32; 3]; 2],
+    /// Incremental threat cache: [player_idx][five, four_open, four, three_open]
+    /// (per-line threat classes, see `ai::heuristic::patterns`).
+    /// Maintained by heuristic::make_move_with_caches.
+    pub threat_cache: [[i32; THREAT_KINDS]; 2],
     pub threat_cache_valid: bool,
 }
 
@@ -178,7 +182,7 @@ impl Board {
             score_cache_valid: false,
             capturable_cache: [0; 2],
             capturable_cache_valid: false,
-            threat_cache: [[0; 3]; 2],
+            threat_cache: [[0; THREAT_KINDS]; 2],
             threat_cache_valid: false,
         };
         let _ = get_zobrist_table();

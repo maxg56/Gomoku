@@ -1,96 +1,210 @@
+//! Static evaluation.
+//!
+//! The position is scored from the point of view of the **side to move**
+//! (`board.turn`), then negated if the caller asked for the other player:
+//! the same shape is worth a win when its owner is to move and "only" a
+//! threat to parry otherwise.
+//!
+//! Score scale (side-to-move view), from strongest to weakest:
+//!
+//! | value              | meaning                                               |
+//! |--------------------|-------------------------------------------------------|
+//! | `±SCORE_FIVE`      | unbreakable five on the board / 5 pairs captured       |
+//! | `+WIN_NEXT_MOVE`   | mover has a four, or can take its 5th pair now         |
+//! | `-UNSTOPPABLE`     | opponent has an open four or two fours                |
+//! | `±TEMPO_THREAT`    | mover's open three vs no forcing reply / opponent's    |
+//! |                    | four-three or double open three                        |
+//! | static terms       | threats that must be parried, captures, positional sum |
+//!
+//! Every static term is bounded well below `TEMPO_THREAT`, and every decisive
+//! value below `SCORE_FIVE`, so a real five always outranks any threat bonus.
+//! Minimax terminal values (≈ `i32::MAX / 2`) are separate and above all of these.
+
 use super::cache::*;
 use super::patterns::*;
 use crate::board::*;
 
+/// Mover has a four (plays the five next) or can capture its 5th pair.
+pub const WIN_NEXT_MOVE: i32 = 500_000;
+/// Opponent has an open four / two fours: one move cannot parry both cells.
+pub const UNSTOPPABLE: i32 = 400_000;
+/// Threat combination that wins by tempo unless the defender finds a capture
+/// or a counter-four the static evaluation cannot see.
+pub const TEMPO_THREAT: i32 = 60_000;
+
+/// Static value of a four the side to move must parry.
+const FOUR_WAITING: i32 = 8_000;
+/// Static value of an open three (either side, when not decisive).
+const THREE_OPEN_VALUE: i32 = 4_000;
+/// Value of the captured pairs (index = pairs captured, 0..=4). 4 pairs is a
+/// standing threat: the next capture wins (see the tempo rules below).
+const PAIR_VALUE: [i32; 5] = [0, 1_000, 2_500, 6_000, 15_000];
+/// Per capturable pair of the opponent, for the side to move (can take now).
+const CAPTURE_CHANCE: i32 = 900;
+/// Per capturable pair of the side to move (the opponent needs a tempo first).
+const CAPTURE_RISK: i32 = 300;
+
+// Move-ordering scores (`quick_move_score`), independent of the evaluation scale.
+const SCORE_FOUR_OPEN: i32 = 50_000;
+const SCORE_FOUR_CLOSED: i32 = 8_000;
+const SCORE_THREE_OPEN: i32 = 5_000;
+const SCORE_THREE_CLOSED: i32 = 200;
+const SCORE_TWO_OPEN: i32 = 100;
+const SCORE_TWO_CLOSED: i32 = 10;
+
 pub fn evaluate_position(board: &Board, player: Cell) -> i32 {
+    let mover = if board.turn == Cell::Empty {
+        player
+    } else {
+        board.turn
+    };
+    let (score, threats) = if board.score_cache_valid && board.threat_cache_valid {
+        (board.score_cache, board.threat_cache)
+    } else {
+        full_line_eval(board)
+    };
+    let capturable = if board.capturable_cache_valid {
+        board.capturable_cache
+    } else {
+        [
+            count_capturable_stones(board, Cell::Black),
+            count_capturable_stones(board, Cell::White),
+        ]
+    };
+    let v = evaluate_for_mover(board, mover, &score, &threats, &capturable);
+    if player == mover {
+        v
+    } else {
+        -v
+    }
+}
+
+fn evaluate_for_mover(
+    board: &Board,
+    mover: Cell,
+    score: &[i32; 2],
+    threats: &[Threats; 2],
+    capturable: &[i32; 2],
+) -> i32 {
+    let s = cache_idx(mover);
+    let o = 1 - s;
+    let opponent = mover.opponent();
+    let (mut ts, mut to) = (threats[s], threats[o]);
+    let (ps, po) = (
+        board.captures(mover) as usize,
+        board.captures(opponent) as usize,
+    );
+
+    if po >= 5 {
+        return -SCORE_FIVE;
+    }
+    if ps >= 5 {
+        return SCORE_FIVE;
+    }
+    // Fives are rare (the search stops on them), so their capturability is
+    // checked on the fly instead of being cached. A five that can still be
+    // broken by a capture acts as an open four the opponent must answer.
+    if to[FIVE] > 0 {
+        if has_unbreakable_five(board, opponent) {
+            return -SCORE_FIVE;
+        }
+        to[FOUR_OPEN] += to[FIVE];
+    }
+    if ts[FIVE] > 0 {
+        if has_unbreakable_five(board, mover) {
+            return SCORE_FIVE;
+        }
+        ts[FOUR_OPEN] += ts[FIVE];
+    }
+
+    // Mover wins next move: completes a five, or captures its 5th pair.
+    let s_fours = ts[FOUR_OPEN] + ts[FOUR];
+    if s_fours > 0 || (ps == 4 && capturable[o] > 0) {
+        return WIN_NEXT_MOVE;
+    }
+    // Opponent threatens two winning cells: one move cannot parry both.
+    let o_fours = to[FOUR_OPEN] + to[FOUR];
+    if to[FOUR_OPEN] > 0 || o_fours >= 2 {
+        return -UNSTOPPABLE;
+    }
+    // Opponent moves that the mover is forced to answer right now.
+    let o_forcing = o_fours + i32::from(po == 4 && capturable[s] > 0);
+
+    let mut v = score[s] - score[o];
+
+    // Tempo-dependent threats.
+    if ts[THREE_OPEN] > 0 && o_forcing == 0 {
+        // Mover turns the three into an open four before the opponent can
+        // make any forcing move.
+        v += TEMPO_THREAT;
+    } else if o_forcing > 0 && to[THREE_OPEN] > 0 {
+        // Four-three: parrying the four leaves the open three alive.
+        v -= TEMPO_THREAT;
+    } else if to[THREE_OPEN] >= 2 && ts[THREE_OPEN] == 0 {
+        // Double open three: the mover can block only one of them.
+        v -= TEMPO_THREAT / 2;
+    }
+    v += (ts[THREE_OPEN] - to[THREE_OPEN]) * THREE_OPEN_VALUE;
+    v -= o_forcing * FOUR_WAITING;
+
+    // Captures: pairs already taken, then pairs that can be taken next move.
+    // The mover can take a capturable pair right away; its own capturable
+    // stones only fall if it does not react.
+    v += PAIR_VALUE[ps] - PAIR_VALUE[po];
+    v += (capturable[o] / 2) * CAPTURE_CHANCE * (1 + ps as i32);
+    v -= (capturable[s] / 2) * CAPTURE_RISK * (1 + po as i32);
+    v
+}
+
+/// Number of pairs `player` would capture by playing at `(x, y)`
+/// (allocation-free version of `Board::find_captures_at`).
+fn capture_pairs_at(board: &Board, x: usize, y: usize, player: Cell) -> i32 {
     let opponent = player.opponent();
-    let pidx = cache_idx(player);
-    let oidx = 1 - pidx;
-
-    let (player_score, opponent_score) = if board.score_cache_valid {
-        (board.score_cache[pidx], board.score_cache[oidx])
-    } else {
-        (
-            evaluate_player(board, player),
-            evaluate_player(board, opponent),
-        )
-    };
-
-    let capture_score = capture_pair_score(board.captures(player));
-    let opp_capture_score = capture_pair_score(board.captures(opponent));
-
-    let (my_capturable, opp_capturable) = if board.capturable_cache_valid {
-        (board.capturable_cache[pidx], board.capturable_cache[oidx])
-    } else {
-        (
-            count_capturable_stones(board, player),
-            count_capturable_stones(board, opponent),
-        )
-    };
-    let capture_risk_penalty = (my_capturable / 2) * 400;
-    let capture_opportunity = (opp_capturable / 2) * 400;
-
-    let (player_threat_counts, opp_threat_counts) = if board.threat_cache_valid {
-        (
-            ThreatCount {
-                fours_open: board.threat_cache[pidx][0],
-                fours_closed: board.threat_cache[pidx][1],
-                threes_open: board.threat_cache[pidx][2],
-            },
-            ThreatCount {
-                fours_open: board.threat_cache[oidx][0],
-                fours_closed: board.threat_cache[oidx][1],
-                threes_open: board.threat_cache[oidx][2],
-            },
-        )
-    } else {
-        (count_threats(board, player), count_threats(board, opponent))
-    };
-
-    let double_bonus = double_threat_bonus(&player_threat_counts);
-    let defense_penalty = opp_threat_counts.fours_open * 80_000
-        + opp_threat_counts.fours_closed * 25_000
-        + opp_threat_counts.threes_open * 6_000;
-    let double_penalty = double_threat_bonus(&opp_threat_counts);
-
-    player_score - (opponent_score * 12 / 10) + capture_score - opp_capture_score
-        + capture_opportunity
-        - capture_risk_penalty
-        - defense_penalty
-        + double_bonus
-        - double_penalty
+    let (xi, yi) = (x as i32, y as i32);
+    let mut pairs = 0;
+    for &(dx, dy) in &DIRECTIONS {
+        for sign in [1, -1] {
+            let (ddx, ddy) = (dx * sign, dy * sign);
+            if !Board::in_bounds(xi + 3 * ddx, yi + 3 * ddy) {
+                continue;
+            }
+            let at = |k: i32| board.cells[(yi + k * ddy) as usize][(xi + k * ddx) as usize];
+            if at(1) == opponent && at(2) == opponent && at(3) == player {
+                pairs += 1;
+            }
+        }
+    }
+    pairs
 }
 
-fn capture_pair_score(pairs: u8) -> i32 {
-    match pairs {
-        0 => 0,
-        1 => 300,
-        2 => 900,
-        3 => 2_500,
-        4 => 8_000,
-        _ => SCORE_FIVE,
+/// Value of the captures available at a cell for `player` who has already
+/// taken `taken` pairs: a capture that reaches 5 pairs wins the game.
+fn capture_move_value(pairs: i32, taken: u8) -> i32 {
+    if pairs == 0 {
+        0
+    } else if taken as i32 + pairs >= 5 {
+        1_000_000
+    } else {
+        pairs * (SCORE_FOUR_CLOSED / 2) * (1 + taken as i32)
     }
 }
 
-fn double_threat_bonus(t: &ThreatCount) -> i32 {
-    if t.fours_open >= 2 {
-        return 120_000;
-    }
-    if t.fours_open >= 1 && (t.fours_closed >= 1 || t.threes_open >= 1) {
-        return 90_000;
-    }
-    if t.threes_open >= 2 {
-        return 55_000;
-    }
-    if t.threes_open >= 1 && t.fours_closed >= 1 {
-        return 28_000;
-    }
-    0
-}
-
+/// Cheap move-ordering score (no make/undo): alignment potential for both
+/// players through `(x, y)` plus the captures the move makes (attack) or
+/// prevents (the opponent's capture point is taken).
 pub fn quick_move_score(board: &Board, x: usize, y: usize, player: Cell) -> i32 {
+    let opponent = player.opponent();
     let attack = directional_score(board, x, y, player);
-    let defense = directional_score(board, x, y, player.opponent());
+    let defense = directional_score(board, x, y, opponent);
+
+    let captures = capture_move_value(
+        capture_pairs_at(board, x, y, player),
+        board.captures(player),
+    );
+    let capture_block = capture_move_value(
+        capture_pairs_at(board, x, y, opponent),
+        board.captures(opponent),
+    );
 
     let xi = x as i32;
     let yi = y as i32;
@@ -98,7 +212,7 @@ pub fn quick_move_score(board: &Board, x: usize, y: usize, player: Cell) -> i32 
     let distance = (xi - center).abs() + (yi - center).abs();
     let centrality = (20 - distance) * 10;
 
-    attack + defense * 9 / 10 + centrality
+    attack + defense * 9 / 10 + captures + capture_block * 9 / 10 + centrality
 }
 
 fn directional_score(board: &Board, x: usize, y: usize, player: Cell) -> i32 {
