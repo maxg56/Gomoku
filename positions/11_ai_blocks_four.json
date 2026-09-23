@@ -1,0 +1,16 @@
+{
+  "format": "gomoku-save",
+  "version": 1,
+  "name": "AI blocks a four",
+  "description": "You are Black. Play L10 (four H10..L10, closed by G10): the AI (White) must block at M10.",
+  "mode": "HumanVsAiWhite",
+  "opening": "Standard",
+  "actions": [
+    {"Move": {"x": 7, "y": 9}},
+    {"Move": {"x": 6, "y": 9}},
+    {"Move": {"x": 8, "y": 9}},
+    {"Move": {"x": 18, "y": 0}},
+    {"Move": {"x": 9, "y": 9}},
+    {"Move": {"x": 18, "y": 3}}
+  ]
+}

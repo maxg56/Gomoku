@@ -1,0 +1,20 @@
+{
+  "format": "gomoku-save",
+  "version": 1,
+  "name": "Double-three by capture (legal)",
+  "description": "Black plays K10: two free-threes (both diagonals), but the move captures the pair L10-M10: a capturing move is always legal.",
+  "mode": "HumanVsHuman",
+  "opening": "Standard",
+  "actions": [
+    {"Move": {"x": 10, "y": 10}},
+    {"Move": {"x": 10, "y": 9}},
+    {"Move": {"x": 11, "y": 11}},
+    {"Move": {"x": 11, "y": 9}},
+    {"Move": {"x": 10, "y": 8}},
+    {"Move": {"x": 18, "y": 0}},
+    {"Move": {"x": 11, "y": 7}},
+    {"Move": {"x": 18, "y": 3}},
+    {"Move": {"x": 12, "y": 9}},
+    {"Move": {"x": 18, "y": 6}}
+  ]
+}

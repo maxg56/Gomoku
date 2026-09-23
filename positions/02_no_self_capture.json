@@ -1,0 +1,13 @@
+{
+  "format": "gomoku-save",
+  "version": 1,
+  "name": "X O _ X: no self-capture",
+  "description": "White plays K10 between the black stones: legal, and the white pair is NOT captured (only the mover captures).",
+  "mode": "HumanVsHuman",
+  "opening": "Standard",
+  "actions": [
+    {"Move": {"x": 7, "y": 9}},
+    {"Move": {"x": 8, "y": 9}},
+    {"Move": {"x": 10, "y": 9}}
+  ]
+}

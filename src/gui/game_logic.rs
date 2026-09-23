@@ -176,7 +176,11 @@ impl GomokuApp {
         self.install_loaded(save::from_json(json), "memory");
     }
 
-    fn install_loaded(&mut self, loaded: Result<(GameMode, Game), String>, source: &str) {
+    pub(super) fn install_loaded(
+        &mut self,
+        loaded: Result<(GameMode, Game), String>,
+        source: &str,
+    ) {
         match loaded {
             Ok((mode, game)) => {
                 self.mode = mode;
@@ -186,6 +190,7 @@ impl GomokuApp {
                 self.ai_depth_reached = 0;
                 self.ai_nodes = 0;
                 self.ai_score = 0;
+                self.demo = None;
                 if mode == GameMode::AIVsAI {
                     self.spectator.paused = true;
                 }

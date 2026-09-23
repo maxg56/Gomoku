@@ -331,6 +331,14 @@ Absent : **pas de parallélisme** (pas de `rayon`). La recherche tourne dans un 
 - **Numéro de génération** : chaque recherche est étiquetée avec la génération courante ; nouvelle partie, undo/redo, chargement ou changement de mode incrémentent la génération. Un résultat d'une ancienne génération est ignoré, mais l'IA est récupérée.
 - **Timer toujours affiché** : pendant une recherche, le panneau affiche le temps écoulé en direct (rafraîchi toutes les ~16 ms) ; sinon la durée du dernier calcul. Couleur verte < 300 ms, orange ≤ 500 ms, rouge au-delà.
 - Suggestions en hotseat : une IA dédiée (profondeur 8, 200 ms), qui ne bloque pas une recherche de l'IA de jeu.
+- **Positions de démonstration** (section *Demo positions*, `gui/demos.rs`, fichiers `positions/*.json` embarqués avec `include_str!`) : un clic charge une position et son mode, la consigne (coup à jouer) reste affichée en haut du panneau. Ordre conseillé pendant la soutenance, avec la partie du document qui l'explique :
+  1. *Captures: single and multiple* et *X O _ X: no self-capture* → 4.1 ;
+  2. *Win by 10 captures* → 4.2 ;
+  3. *Endgame capture: breakable five* puis *opponent at 4 pairs* → 4.3 ;
+  4. *Double-three (forbidden)* puis *blocked (legal)* (exemple a/b de l'annexe du sujet, avec et sans la pierre qui bloque), *by capture (legal)*, *Three blocked by the edge / by a stone* → 3 ;
+  5. *AI blocks a four / an open three* (Humain vs IA) → 1.7 (coups forcés jamais coupés).
+
+  Ce sont des sauvegardes normales : les pierres isolées sur les bords ne servent qu'à donner le trait au bon joueur. Les tests de `gui/demos.rs` vérifient que chaque position se charge et que le coup indiqué a bien l'effet annoncé (capture, refus, victoire, blocage par l'IA) ; ils montrent aussi, pour chaque trois bloqué, que la même forme non bloquée est refusée.
 - Bonus : undo/redo par rejeu de l'historique (`gui/game.rs`), difficulté (profondeur 1–30, temps 100–500 ms, au-delà seulement en cochant *Allow > 500 ms*), sauvegarde JSON (`gui/save.rs`), ouvertures Standard/Pro/Swap/Swap2 (`gui/opening.rs`), spectateur IA vs IA (pause, pas à pas, délai). Raccourcis : Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z.
 
 ---

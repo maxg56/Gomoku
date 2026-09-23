@@ -1,0 +1,18 @@
+{
+  "format": "gomoku-save",
+  "version": 1,
+  "name": "Double-three (forbidden)",
+  "description": "Black plays M10: creates two free-threes (J10..M10 split three, and the diagonal M10-O12): the move is refused.",
+  "mode": "HumanVsHuman",
+  "opening": "Standard",
+  "actions": [
+    {"Move": {"x": 8, "y": 9}},
+    {"Move": {"x": 18, "y": 0}},
+    {"Move": {"x": 10, "y": 9}},
+    {"Move": {"x": 18, "y": 3}},
+    {"Move": {"x": 12, "y": 8}},
+    {"Move": {"x": 18, "y": 6}},
+    {"Move": {"x": 13, "y": 7}},
+    {"Move": {"x": 18, "y": 9}}
+  ]
+}

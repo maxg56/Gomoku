@@ -1,0 +1,20 @@
+{
+  "format": "gomoku-save",
+  "version": 1,
+  "name": "Endgame capture: breakable five",
+  "description": "Black plays K10: five in a row, but not a win yet (the pair H10-H9 can be captured). White plays H11: the capture breaks the five and the game goes on. Any other White move: Black wins.",
+  "mode": "HumanVsHuman",
+  "opening": "Standard",
+  "actions": [
+    {"Move": {"x": 5, "y": 9}},
+    {"Move": {"x": 7, "y": 11}},
+    {"Move": {"x": 6, "y": 9}},
+    {"Move": {"x": 4, "y": 9}},
+    {"Move": {"x": 7, "y": 9}},
+    {"Move": {"x": 18, "y": 0}},
+    {"Move": {"x": 8, "y": 9}},
+    {"Move": {"x": 18, "y": 3}},
+    {"Move": {"x": 7, "y": 10}},
+    {"Move": {"x": 18, "y": 6}}
+  ]
+}

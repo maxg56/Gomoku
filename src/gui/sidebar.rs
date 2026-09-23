@@ -4,6 +4,7 @@ use crate::ai::heuristic;
 use crate::board::*;
 
 use super::ai_worker::AiSlot;
+use super::demos;
 use super::game::Action;
 use super::opening::{OpeningRule, Phase, SwapChoice};
 use super::{
@@ -37,6 +38,7 @@ impl GomokuApp {
 
         self.draw_turn_indicator(ui);
         self.draw_opening_panel(ui);
+        self.draw_active_demo(ui);
         ui.separator();
         self.draw_captures(ui);
         ui.separator();
@@ -65,6 +67,8 @@ impl GomokuApp {
             self.reset();
         }
 
+        ui.separator();
+        self.draw_demo_positions(ui);
         ui.separator();
         self.draw_save_load(ui);
         ui.separator();
@@ -403,6 +407,42 @@ impl GomokuApp {
             });
         // Changing the rule starts a new game.
         self.set_rule(rule);
+    }
+
+    /// Name and instructions of the loaded demo position.
+    fn draw_active_demo(&self, ui: &mut egui::Ui) {
+        let Some(demo) = self.active_demo() else {
+            return;
+        };
+        ui.group(|ui| {
+            ui.label(egui::RichText::new(format!("Demo: {}", demo.name)).strong());
+            ui.label(&demo.description);
+        });
+    }
+
+    /// One button per demo position (description on hover): one click loads it.
+    fn draw_demo_positions(&mut self, ui: &mut egui::Ui) {
+        let mut clicked = None;
+        egui::CollapsingHeader::new(egui::RichText::new("Demo positions").strong())
+            .default_open(true)
+            .show(ui, |ui| {
+                for (i, demo) in demos::demos().iter().enumerate() {
+                    if ui
+                        .selectable_label(self.demo == Some(i), &demo.name)
+                        .on_hover_text(format!(
+                            "{}\n(positions/{}.json)",
+                            demo.description, demo.id
+                        ))
+                        .clicked()
+                    {
+                        clicked = Some(i);
+                    }
+                }
+                ui.weak("Edge stones are neutral filler moves.");
+            });
+        if let Some(i) = clicked {
+            self.load_demo(i);
+        }
     }
 
     fn draw_save_load(&mut self, ui: &mut egui::Ui) {

@@ -143,6 +143,28 @@ L'IA ne calcule **jamais dans le thread de l'interface** : chaque recherche part
 - **Advantage** : courbe de l'évaluation au fil de la partie. **AI Time / move** : historique des temps, avec un repère à 500 ms.
 - **Debug mode** (case à cocher) : score heuristique de chaque joueur, avantage, trois ouverts, quatres ouverts et quatres fermés de chaque joueur (une classe de menace par ligne), coup suggéré en coordonnées `A1`–`T19` (sans la lettre I).
 - Undo/Redo, mode spectateur, difficulté, règle d'ouverture, mode de jeu, **New Game**, sauvegarde/chargement.
+- **Demo positions** : une position de démonstration par règle, chargée en un clic (voir ci-dessous).
+
+### Positions de démonstration (soutenance)
+
+La section **Demo positions** du panneau liste une position par règle à montrer. Un clic charge la position et le mode de jeu adapté (Humain vs Humain pour les règles, Humain vs IA avec l'IA en Blanc pour les blocages). Le nom et la consigne (le coup à jouer) restent affichés en haut du panneau tant que la position est en cours ; la consigne est aussi en info-bulle sur chaque bouton.
+
+| Position | Coup à jouer | Ce qu'on montre |
+|---|---|---|
+| Captures: single and multiple | Noir G16, puis (après un coup blanc) N7 | Capture d'une paire, puis de 3 paires en un seul coup |
+| X O _ X: no self-capture | Blanc K10 | Jouer dans une tenaille est légal et ne capture rien |
+| Win by 10 captures | Noir N10 | Noir a 4 paires : la 5ᵉ gagne |
+| Endgame capture: breakable five | Noir K10, puis Blanc H11 | Le 5 n'est pas gagnant tant qu'il est cassable ; la capture le casse. Si Blanc joue ailleurs, Noir gagne |
+| Endgame capture: opponent at 4 pairs | Noir K10, puis Blanc H11 | Blanc a 4 paires : casser le 5 est sa 5ᵉ paire, Blanc gagne |
+| Double-three (forbidden) | Noir M10 | Deux free-threes (rangée `J10 _ L10 M10` + diagonale) : coup refusé |
+| Double-three blocked (legal) | Noir M10 | Même forme, la pierre blanche P13 bloque la diagonale : coup légal |
+| Double-three by capture (legal) | Noir K10 | Double-trois (les deux diagonales) mais le coup capture L10-M10 : légal |
+| Three blocked by the edge | Noir F17 | Le trois vertical collé au bord n'est pas un free-three : légal |
+| Three blocked by a stone | Noir K10 | Le trois diagonal bloqué par J11 n'est pas un free-three : légal |
+| AI blocks a four | Noir L10 | L'IA doit fermer le quatre en M10 |
+| AI blocks an open three | Noir L10 | L'IA doit bloquer le trois ouvert en H10 ou M10 |
+
+Les positions sont des sauvegardes JSON ordinaires (même format que *Save / Load*, avec deux champs en plus, `name` et `description`) dans `positions/`. Elles sont **embarquées dans le binaire** (`include_str!`, `gui/demos.rs`), donc `./Gomoku` fonctionne depuis n'importe quel dossier. Une sauvegarde étant une liste de coups rejoués depuis le plateau vide, quelques pierres isolées sur les bords servent seulement à donner le trait au bon joueur. Chaque position est testée (`gui/demos.rs`) : elle se charge, et le coup indiqué capture / est refusé / gagne / est bloqué par l'IA comme décrit.
 
 ---
 
@@ -265,6 +287,9 @@ src/
     ├── game_logic.rs        # Jouer un coup, déclencher l'IA, suggestions, save/load
     ├── opening.rs           # Règles d'ouverture (Standard, Pro, Swap, Swap2)
     ├── save.rs              # Sauvegarde / chargement JSON
+    ├── demos.rs             # Positions de démonstration (positions/*.json embarqués)
     ├── board_renderer.rs    # Dessin du plateau, clics
     └── sidebar.rs           # Panneau latéral (timer, captures, courbes, debug, modes, bonus)
 ```
+
+`positions/` contient les positions de démonstration (JSON, embarquées à la compilation).

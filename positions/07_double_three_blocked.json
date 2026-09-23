@@ -1,0 +1,18 @@
+{
+  "format": "gomoku-save",
+  "version": 1,
+  "name": "Double-three blocked (legal)",
+  "description": "Same shape, but the white stone P13 blocks the diagonal three. Black plays M10: only one free-three, the move is legal.",
+  "mode": "HumanVsHuman",
+  "opening": "Standard",
+  "actions": [
+    {"Move": {"x": 8, "y": 9}},
+    {"Move": {"x": 18, "y": 0}},
+    {"Move": {"x": 10, "y": 9}},
+    {"Move": {"x": 18, "y": 3}},
+    {"Move": {"x": 12, "y": 8}},
+    {"Move": {"x": 18, "y": 6}},
+    {"Move": {"x": 13, "y": 7}},
+    {"Move": {"x": 14, "y": 6}}
+  ]
+}

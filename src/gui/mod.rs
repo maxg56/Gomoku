@@ -1,6 +1,7 @@
 mod ai_worker;
 mod app;
 mod board_renderer;
+mod demos;
 mod game;
 mod game_logic;
 mod opening;
@@ -147,6 +148,8 @@ pub struct GomokuApp {
     timer_history: Vec<u64>,
     /// Save / load file path (text field in the sidebar)
     save_path: String,
+    /// Index of the demo position loaded (cleared by a new game or a load).
+    demo: Option<usize>,
 }
 
 impl GomokuApp {
@@ -188,6 +191,7 @@ impl GomokuApp {
             score_history: Vec::new(),
             timer_history: Vec::new(),
             save_path: String::from(save::DEFAULT_PATH),
+            demo: None,
         }
     }
 
@@ -198,6 +202,7 @@ impl GomokuApp {
         self.ai_nodes = 0;
         self.ai_score = 0;
         self.spectator.step = false;
+        self.demo = None;
         // Discards the results of any search still running for the old game.
         self.on_game_changed();
     }

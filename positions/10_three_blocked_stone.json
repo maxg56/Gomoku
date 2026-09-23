@@ -1,0 +1,18 @@
+{
+  "format": "gomoku-save",
+  "version": 1,
+  "name": "Three blocked by a stone",
+  "description": "Black plays K10: a free-three on the row, and a diagonal three blocked by the white stone J11 (not free). Only one free-three: legal.",
+  "mode": "HumanVsHuman",
+  "opening": "Standard",
+  "actions": [
+    {"Move": {"x": 10, "y": 9}},
+    {"Move": {"x": 8, "y": 8}},
+    {"Move": {"x": 11, "y": 9}},
+    {"Move": {"x": 18, "y": 0}},
+    {"Move": {"x": 10, "y": 10}},
+    {"Move": {"x": 18, "y": 3}},
+    {"Move": {"x": 11, "y": 11}},
+    {"Move": {"x": 18, "y": 6}}
+  ]
+}

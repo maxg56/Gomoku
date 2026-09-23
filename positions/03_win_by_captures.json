@@ -1,0 +1,30 @@
+{
+  "format": "gomoku-save",
+  "version": 1,
+  "name": "Win by 10 captures",
+  "description": "Black has already captured 4 pairs. Black plays N10: 5th pair (10 stones), Black wins by capture.",
+  "mode": "HumanVsHuman",
+  "opening": "Standard",
+  "actions": [
+    {"Move": {"x": 3, "y": 3}},
+    {"Move": {"x": 4, "y": 3}},
+    {"Move": {"x": 3, "y": 6}},
+    {"Move": {"x": 5, "y": 3}},
+    {"Move": {"x": 6, "y": 3}},
+    {"Move": {"x": 4, "y": 6}},
+    {"Move": {"x": 3, "y": 12}},
+    {"Move": {"x": 5, "y": 6}},
+    {"Move": {"x": 6, "y": 6}},
+    {"Move": {"x": 4, "y": 12}},
+    {"Move": {"x": 3, "y": 15}},
+    {"Move": {"x": 5, "y": 12}},
+    {"Move": {"x": 6, "y": 12}},
+    {"Move": {"x": 4, "y": 15}},
+    {"Move": {"x": 9, "y": 9}},
+    {"Move": {"x": 5, "y": 15}},
+    {"Move": {"x": 6, "y": 15}},
+    {"Move": {"x": 10, "y": 9}},
+    {"Move": {"x": 0, "y": 18}},
+    {"Move": {"x": 11, "y": 9}}
+  ]
+}

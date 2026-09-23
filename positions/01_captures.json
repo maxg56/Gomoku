@@ -1,0 +1,26 @@
+{
+  "format": "gomoku-save",
+  "version": 1,
+  "name": "Captures: single and multiple",
+  "description": "Black plays G16: captures one pair. Then (after any White move) Black plays N7: captures 3 pairs at once.",
+  "mode": "HumanVsHuman",
+  "opening": "Standard",
+  "actions": [
+    {"Move": {"x": 3, "y": 3}},
+    {"Move": {"x": 4, "y": 3}},
+    {"Move": {"x": 9, "y": 12}},
+    {"Move": {"x": 5, "y": 3}},
+    {"Move": {"x": 12, "y": 9}},
+    {"Move": {"x": 11, "y": 12}},
+    {"Move": {"x": 15, "y": 15}},
+    {"Move": {"x": 10, "y": 12}},
+    {"Move": {"x": 0, "y": 18}},
+    {"Move": {"x": 12, "y": 11}},
+    {"Move": {"x": 3, "y": 18}},
+    {"Move": {"x": 12, "y": 10}},
+    {"Move": {"x": 6, "y": 18}},
+    {"Move": {"x": 13, "y": 13}},
+    {"Move": {"x": 9, "y": 18}},
+    {"Move": {"x": 14, "y": 14}}
+  ]
+}

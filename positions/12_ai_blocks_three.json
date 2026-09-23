@@ -1,0 +1,14 @@
+{
+  "format": "gomoku-save",
+  "version": 1,
+  "name": "AI blocks an open three",
+  "description": "You are Black. Play L10 (open three J10..L10): the AI (White) must block at H10 or M10.",
+  "mode": "HumanVsAiWhite",
+  "opening": "Standard",
+  "actions": [
+    {"Move": {"x": 8, "y": 9}},
+    {"Move": {"x": 18, "y": 0}},
+    {"Move": {"x": 9, "y": 9}},
+    {"Move": {"x": 18, "y": 3}}
+  ]
+}
