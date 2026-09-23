@@ -1,9 +1,13 @@
 mod ai;
 #[cfg(test)]
+mod ai_tests;
+#[cfg(test)]
 mod audit_tests;
 mod board;
 mod gui;
 mod rules;
+#[cfg(test)]
+mod rules_tests;
 #[cfg(test)]
 mod tests;
 

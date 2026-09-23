@@ -153,15 +153,18 @@ Sur `main`, l'IA calcule dans le thread de l'interface, qui se fige donc pendant
 ## Tests et CI
 
 ```bash
-cargo test                                   # tests unitaires (src/tests.rs, src/audit_tests.rs)
+cargo test                                   # tous les tests (quelques secondes une fois compilé)
+cargo test --release bench_100_moves_average -- --ignored --nocapture   # benchmark 100 coups
 cargo test --release audit_ -- --ignored --nocapture   # tests d'audit ignorés (bugs ouverts, benchmark)
 cargo fmt --all -- --check
 cargo clippy --all-targets --all-features -- -D warnings
 ```
 
-- `src/tests.rs` couvre le plateau, les captures (8 directions), la victoire par alignement et par captures, le double-trois, le hash Zobrist, et vérifie que l'IA joue un coup gagnant et bloque une victoire adverse.
-- `src/audit_tests.rs` contient des tests de régression. Ceux qui échouent encore sont marqués `#[ignore = "issue #N: ..."]` : double-quatre #8, off-by-one du double-trois #9, caches après capture #11, benchmark de profondeur #10.
-- Il n'y a **pas encore de benchmarks** `cargo bench` / criterion (#16).
+- `src/tests.rs` couvre le plateau, les captures, la victoire par alignement et par captures, le double-trois, la règle de capture en fin de partie, le hash Zobrist, et vérifie que l'IA joue un coup gagnant et bloque une victoire adverse.
+- `src/rules_tests.rs` : captures dans les 8 directions (et les 8 à la fois), pas de capture pour 1 ou 3+ pierres, coup joué dans une position flanquée sans être capturé, victoire par 10 pierres capturées via de vrais coups, règle de capture en fin de partie dans les 4 directions (cassable, cassée, ignorée, adversaire à 4 paires), double-trois (`_XXX_`, `_X_XX_`, `_XX_X_` pour chaque position de la pierre jouée et chaque direction, formes bloquées, `O_XXX_O`, bords et coin, exception de capture), double-quatre légal, et `make_move` / `undo_move` qui restaurent exactement l'état (cases, captures, hash, caches, dernier coup) sur des parties aléatoires.
+- `src/ai_tests.rs` : relations d'ordre de l'heuristique (3 ouvert > 3 fermé, 4 ouvert > 4 fermé, double menace > menace simple, captures monotones, symétrie des couleurs), coups gagnants et menaces aux deux extrémités d'une ligne dans les 4 directions, IA contre joueur aléatoire (l'IA doit gagner toutes les parties), et le benchmark 100 coups.
+- `src/audit_tests.rs` contient des tests de régression de l'audit. Ceux qui échouent encore sont marqués `#[ignore = "issue #N: ..."]`.
+- **Benchmarks** : il n'y a pas de `cargo bench` / criterion (le crate est un binaire seul, cela demanderait d'extraire une bibliothèque). Les benchmarks sont des tests `#[ignore]` à lancer en release : `bench_100_moves_average_under_500ms` (auto-jeu de 100 coups avec les réglages de la GUI, temps moyen < 500 ms, avec log des temps, profondeurs et nœuds) et `bench_100_moves_min_depth_10` (même mesure, exige en plus une profondeur minimale ≥ 10). Ils restent ignorés car ils dépendent de la machine.
 
 La CI GitHub Actions (`.github/workflows/ci.yml`) tourne sur chaque PR et chaque push vers `main`, avec `RUSTFLAGS=-D warnings`. Elle vérifie rustfmt, clippy, `cargo test --all-targets --all-features` et `make` (plus la présence de l'exécutable `./Gomoku`).
 
@@ -194,6 +197,8 @@ src/
 ├── rules.rs             # Validité des coups (double-trois), victoire, règle de capture en fin de partie
 ├── tests.rs             # Tests unitaires
 ├── audit_tests.rs       # Tests de régression / audit (certains #[ignore])
+├── rules_tests.rs       # Couverture des règles (captures, fin de partie, double-trois, make/undo)
+├── ai_tests.rs          # Heuristique, génération de coups, IA vs aléatoire, benchmark 100 coups
 ├── ai/
 │   ├── mod.rs
 │   ├── minimax.rs       # Recherche : ID, alpha-bêta/PVS, null-move, killers, history, quiescence
