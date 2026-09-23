@@ -1,9 +1,14 @@
-//! Original (pre-issue-#10) move generator, kept verbatim as a test oracle:
-//! the optimised `move_gen` must return exactly the same moves, in the same order.
+//! Original (pre-issue-#10) move generator, kept as a test oracle: the
+//! optimised `move_gen` must return exactly the same moves, in the same order.
+//! Behaviour changes are made here too, in the same straightforward
+//! make/undo style (issues #48, #50, #51).
 
 use super::heuristic;
 use crate::board::*;
-use crate::rules::{has_five_around, is_valid_move_reference as is_valid_move, last_move_in_five};
+use crate::rules::{
+    check_victory_fast, has_five_around, is_valid_move_reference as is_valid_move,
+    last_move_in_five, Victory,
+};
 
 const MAX_CANDIDATES: usize = 10;
 /// Number of own 3-threats kept at a node (ranked by tactical score, not scan order).
@@ -82,15 +87,55 @@ pub fn get_priority_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)
         return breaking;
     }
 
-    let winning = find_winning_moves(board, player);
+    // Only the fives / 5th pairs that win at once are exclusive (issue #50).
+    // A five or a 5th pair is always legal: no legality test for either side.
+    let (winning, fives): (Vec<_>, Vec<_>) = fives_and_fifth_pairs(board, player)
+        .into_iter()
+        .partition(|&(x, y)| {
+            let undo = board.make_move(x, y, player);
+            let win = check_victory_fast(board) == Victory::Win(player);
+            board.undo_move(&undo);
+            win
+        });
     if !winning.is_empty() {
         return winning;
     }
 
     // Blocks are the opponent's threat cells, but the side to move plays them.
-    let mut blocking = find_winning_moves(board, opponent);
+    let mut blocking = fives_and_fifth_pairs(board, opponent);
     blocking.retain(|&(x, y)| is_valid_move(board, x, y, player));
+    // Captures after which a cell no longer completes a five (issue #51).
+    let opp_fives = scan_candidates(board, opponent, |b, x, y, p| {
+        max_line_through(b, x as i32, y as i32, p) >= 5
+    });
+    if !opp_fives.is_empty() {
+        for (x, y) in board.find_nearby_moves(2) {
+            if blocking.contains(&(x, y)) {
+                continue;
+            }
+            let undo = board.make_move(x, y, player);
+            let breaks = !undo.captured.is_empty()
+                && opp_fives.iter().any(|&(fx, fy)| {
+                    if (fx, fy) == (x, y) {
+                        return false;
+                    }
+                    let u = board.make_move(fx, fy, opponent);
+                    let line = max_line_through(board, fx as i32, fy as i32, opponent);
+                    board.undo_move(&u);
+                    line < 5
+                });
+            board.undo_move(&undo);
+            if breaks {
+                blocking.push((x, y));
+            }
+        }
+    }
     if !blocking.is_empty() {
+        for m in fives {
+            if !blocking.contains(&m) {
+                blocking.push(m);
+            }
+        }
         return blocking;
     }
 
@@ -191,6 +236,21 @@ fn find_five_breaking_moves(board: &mut Board, player: Cell) -> Vec<(usize, usiz
         board.undo_move(&undo);
         // Capturing moves are always legal (exempt from the double-three rule).
         if broken {
+            result.push((x, y));
+        }
+    }
+    result
+}
+
+/// Cells where `player` makes a five or reaches 5 pairs (always legal moves).
+fn fives_and_fifth_pairs(board: &mut Board, player: Cell) -> Vec<(usize, usize)> {
+    let mut result = Vec::new();
+    for (x, y) in board.find_nearby_moves(2) {
+        let undo = board.make_move(x, y, player);
+        let win =
+            max_line_through(board, x as i32, y as i32, player) >= 5 || board.captures(player) >= 5;
+        board.undo_move(&undo);
+        if win {
             result.push((x, y));
         }
     }

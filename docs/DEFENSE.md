@@ -88,17 +88,23 @@ Dans l'ordre :
 | Priorité | Ensemble | Justification |
 |---|---|---|
 | 0 | L'adversaire vient de faire un 5 cassable : les captures qui le cassent (ou qui font la 5ᵉ paire) | Seuls coups qui ne perdent pas |
-| 1 | Coups gagnants (5 alignés ou 5ᵉ paire) | Inutile de chercher plus loin |
-| 2 | Cases qui bloquent un coup gagnant adverse | Coups forcés |
-| 3 | Mes quatres ∪ quatres adverses (fenêtre de 5 à 4 pierres, formes trouées comprises), **tous** | Menaces forcées dans les deux sens ; un trois ouvert adverse donne aussi des cases de quatre adverse, donc les blocages y sont |
+| 1 | Coups qui gagnent **tout de suite** : 5ᵉ paire, ou 5 que l'adversaire ne peut ni casser par une capture ni contrer par sa 5ᵉ paire (même test que la recherche : `check_victory_fast` après le coup) | Inutile de chercher plus loin |
+| 2 | Blocages d'un coup gagnant adverse (5 ou 5ᵉ paire) : la case elle-même si elle est légale pour moi, **et** les captures qui retirent une pierre dont l'adversaire a besoin pour son 5 ; puis mes 5 non gagnants | Coups forcés ; la capture est parfois la seule défense (case de blocage en double-trois) |
+| 3 | Mes quatres ∪ quatres adverses (fenêtre de 5 à 4 pierres, formes trouées comprises, mes 5 non gagnants compris), **tous** | Menaces forcées dans les deux sens ; un trois ouvert adverse donne aussi des cases de quatre adverse, donc les blocages y sont |
 | 4 | Mes trois (fenêtre de 5 à 3 pierres), les **5 meilleurs** selon le score tactique | Garder l'initiative |
 | 5 | Sinon, les coups calmes : les **10 meilleurs à la racine, 8 en dessous** | Limite du branchement |
+
+**Pourquoi un 5 n'est pas toujours exclusif (issue #50)** : un 5 cassable par capture, ou n'importe quel 5 alors que l'adversaire a 4 paires et une paire à prendre, ne gagne pas : l'adversaire répond par la capture (et gagne s'il atteint 5 paires). Si seuls ces 5 étaient cherchés, la défense (protéger la paire, bloquer) serait invisible. Ils restent donc des candidats parmi les coups forcés. Le test `wins_at_once` fait un `make_move` / `undo_move`, mais seulement sur les rares cases qui font un 5.
+
+**Bloquer par capture (issue #51)** : pour chaque capture possible, on retire des masques de l'adversaire les pierres capturées et on relit la suite qu'il formerait sur chacune de ses cases de 5 (`still_five`) ; si l'une n'est plus un 5, la capture est un blocage. Sans cela, quand la case de blocage est un double-trois pour moi, aucun coup défensif n'était proposé. Et la capture doit être jouée **avant** le 5 : après, l'adversaire peut souvent rejouer la pierre prise et refaire un 5 incassable. Tests : `capture_breaking_a_four_is_a_block`, `ai_breaks_a_four_by_capture_when_the_block_is_forbidden`, `non_winning_five_does_not_hide_the_defence`, `ai_defends_instead_of_playing_a_five_that_loses`.
+
+**Légalité** : un 5 et une capture sont toujours légaux, donc les cases gagnantes (les miennes et celles de l'adversaire) ne sont pas testées pour le double-trois de leur auteur ; un blocage doit être légal pour moi. Pour les quatres adverses (priorité 3), la case doit être légale pour l'adversaire (sinon ce n'est pas une menace) et pour moi.
 
 **Score tactique** (tri) : `quick_move_score / 10`, + 1 000 000 si le coup gagne, + 10 000 par paire capturée, + 50 000 par direction où la meilleure fenêtre atteint 4 pierres, + 2 000 par direction où elle atteint 3.
 
 **`quick_move_score`** : `attaque + 0,9 × défense + captures + 0,9 × captures empêchées + (20 − distance de Manhattan au centre) × 10`. Attaque/défense : pour chaque direction, la suite consécutive que formerait la pierre (pour moi, puis pour l'adversaire à la même case) et ses extrémités libres, notée avec `SCORE_*` : 5+ = 1 000 000, 4 ouvert = 50 000, 4 fermé = 8 000, 3 ouvert = 5 000, 3 fermé = 200, 2 ouvert = 100, 2 fermé = 10. Captures (`capture_move_value`) : 1 000 000 si le coup atteint 5 paires, sinon `paires × 4 000 × (1 + paires déjà prises)`. Ces valeurs ne servent qu'au **tri** ; elles sont indépendantes de l'échelle de l'évaluation.
 
-**Garantie de non-régression** : l'ancien générateur est gardé tel quel dans `move_gen_reference.rs` (compilé seulement en test). Des tests sur des positions aléatoires vérifient que le nouveau renvoie **exactement les mêmes coups dans le même ordre**, et que la légalité calculée sur les masques égale `is_valid_move_reference`.
+**Garantie de non-régression** : l'ancien générateur est gardé dans `move_gen_reference.rs` (compilé seulement en test), écrit simplement avec `make_move` / `undo_move` ; chaque changement de comportement (#48, #50, #51) y est reporté avec la même sémantique. Des tests sur des positions aléatoires vérifient que le nouveau renvoie **exactement les mêmes coups dans le même ordre**, et que la légalité calculée sur les masques égale `is_valid_move_reference`.
 
 #### Le compromis de largeur (10 à la racine, 8 en dessous)
 

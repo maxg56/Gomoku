@@ -602,6 +602,85 @@ fn priority_moves_are_legal_for_the_side_to_move() {
     }
 }
 
+/// Issue #50: Black's four at (9,9) makes a five that does not win at once:
+/// White is at 4 pairs and can capture the black pair (10,3)-(11,3) at
+/// (12,3) as a 5th pair. That five must not hide the defence (12,3).
+fn five_answered_by_fifth_pair() -> Board {
+    let mut b = board_with(
+        &[(5, 9), (6, 9), (7, 9), (8, 9), (10, 3), (11, 3)],
+        &[(4, 9), (9, 3)],
+    );
+    b.white_captures = 4;
+    b.recompute_hash();
+    b.turn = Cell::Black;
+    b
+}
+
+#[test]
+fn non_winning_five_does_not_hide_the_defence() {
+    let mut b = five_answered_by_fifth_pair();
+    let moves = get_priority_moves(&mut b, Cell::Black);
+    assert!(moves.contains(&(12, 3)), "defence missing: {moves:?}");
+    assert!(
+        moves.contains(&(9, 9)),
+        "the five stays a candidate: {moves:?}"
+    );
+
+    // Without the 5th-pair threat the five wins at once and stays exclusive.
+    b.white_captures = 3;
+    b.recompute_hash();
+    assert_eq!(get_priority_moves(&mut b, Cell::Black), vec![(9, 9)]);
+}
+
+#[test]
+fn ai_defends_instead_of_playing_a_five_that_loses() {
+    let b = five_answered_by_fifth_pair();
+    let mut ai = MinimaxAI::new(4, 60_000);
+    assert_eq!(ai.get_best_move(&b), (12, 3));
+}
+
+/// Issue #51: White's closed four (7,7)-(7,10) can only be blocked at (7,11),
+/// a double-three for Black (row `_XXX_` with (5,11)-(6,11), diagonal with
+/// (8,12)-(9,13)). Capturing (7,10)-(8,10) at (6,10) breaks the four, and
+/// only before the five: once White has played (7,11), the capture is
+/// answered by replaying (7,10), an unbreakable five.
+fn four_broken_only_by_capture(double_three: bool) -> Board {
+    let mut black = vec![(7, 6), (9, 10), (5, 11), (6, 11)];
+    if double_three {
+        black.extend([(8, 12), (9, 13)]);
+    }
+    let mut b = board_with(&black, &[(7, 7), (7, 8), (7, 9), (7, 10), (8, 10)]);
+    b.turn = Cell::Black;
+    b
+}
+
+#[test]
+fn capture_breaking_a_four_is_a_block() {
+    let mut b = four_broken_only_by_capture(true);
+    assert!(!is_valid_move(&b, 7, 11, Cell::Black));
+    let moves = get_priority_moves(&mut b, Cell::Black);
+    assert_eq!(moves, vec![(6, 10)]);
+
+    // Also offered when the direct block is legal.
+    let mut b = four_broken_only_by_capture(false);
+    let moves = get_priority_moves(&mut b, Cell::Black);
+    assert!(
+        moves.contains(&(7, 11)) && moves.contains(&(6, 10)),
+        "{moves:?}"
+    );
+}
+
+#[test]
+fn ai_breaks_a_four_by_capture_when_the_block_is_forbidden() {
+    let b = four_broken_only_by_capture(true);
+    let mut ai = MinimaxAI::new(6, 60_000);
+    let mv = ai.get_best_move(&b);
+    assert_eq!(mv, (6, 10));
+    let mut after = b.clone();
+    after.make_move(mv.0, mv.1, Cell::Black);
+    assert!(find_winning_moves(&mut after, Cell::White).is_empty());
+}
+
 #[test]
 #[ignore = "slow: cargo test --release ai_vs_ai_many_games -- --ignored --nocapture"]
 fn ai_vs_ai_many_games_are_legal_and_finish() {

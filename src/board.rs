@@ -138,13 +138,13 @@ pub struct Captured {
 }
 
 impl Captured {
-    const EMPTY: Captured = Captured {
+    pub const EMPTY: Captured = Captured {
         cells: [(0, 0); 16],
         len: 0,
     };
 
     #[inline]
-    fn push(&mut self, x: usize, y: usize) {
+    pub fn push(&mut self, x: usize, y: usize) {
         self.cells[self.len as usize] = (x as u8, y as u8);
         self.len += 1;
     }

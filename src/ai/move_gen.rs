@@ -13,7 +13,7 @@
 use super::heuristic;
 use super::lines::{self, Around, LineMasks};
 use crate::board::*;
-use crate::rules::{has_five_around, last_move_in_five};
+use crate::rules::{check_victory_fast, has_five_around, last_move_in_five, Victory};
 
 /// Quiet candidates kept at a node near the root.
 pub const MAX_CANDIDATES: usize = 10;
@@ -192,27 +192,53 @@ impl NodeScan {
         is_valid(&self.lm, x, y, player, self.probe_of(i, player))
     }
 
-    /// Cells whose probe satisfies `pred` and that are legal for `player`, in scan order.
-    fn collect(&self, player: Cell, pred: impl Fn(&Probe) -> bool) -> Vec<(usize, usize)> {
+    /// Cells where the probe of `of` satisfies `pred` and `keep` holds, in scan order.
+    fn collect(
+        &self,
+        of: Cell,
+        pred: impl Fn(&Probe) -> bool,
+        keep: impl Fn(usize) -> bool,
+    ) -> Vec<(usize, usize)> {
         (0..self.cells.len())
-            .filter(|&i| pred(self.probe_of(i, player)) && self.valid(i, player))
+            .filter(|&i| pred(self.probe_of(i, of)) && keep(i))
             .map(|i| self.cells.get(i))
             .collect()
     }
 
-    /// Opponent cells whose probe satisfies `pred` (the opponent's threats) and
-    /// that the player to move may legally play: blocking a threat must not
-    /// be a double-three for the side to move.
-    fn collect_blocks(&self, pred: impl Fn(&Probe) -> bool) -> Vec<(usize, usize)> {
+    /// Cells where `player` makes a legal move whose probe satisfies `pred`.
+    fn collect_legal(&self, player: Cell, pred: impl Fn(&Probe) -> bool) -> Vec<(usize, usize)> {
+        self.collect(player, pred, |i| self.valid(i, player))
+    }
+
+    /// Captures of the player to move that remove a stone the opponent needs
+    /// for one of its fives: after the capture, at least one of the cells
+    /// that completed a five for the opponent no longer does (issue #51).
+    /// Appended to `moves` in scan order, skipping moves already there.
+    /// Capturing moves are always legal.
+    fn push_line_breaking_captures(&self, board: &Board, moves: &mut Vec<(usize, usize)>) {
         let opponent = self.player.opponent();
-        (0..self.cells.len())
-            .filter(|&i| {
-                pred(self.probe_of(i, opponent))
-                    && self.valid(i, opponent)
-                    && self.valid(i, self.player)
-            })
+        let fives: Vec<(usize, usize)> = (0..self.cells.len())
+            .filter(|&i| self.opp[i].line as usize >= WIN_LINE)
             .map(|i| self.cells.get(i))
-            .collect()
+            .collect();
+        if fives.is_empty() {
+            return;
+        }
+        for i in 0..self.cells.len() {
+            if self.own[i].pairs == 0 {
+                continue;
+            }
+            let (x, y) = self.cells.get(i);
+            if moves.contains(&(x, y)) {
+                continue;
+            }
+            let captured = captured_stones(board, x, y, self.player);
+            if fives.iter().any(|&(fx, fy)| {
+                (fx, fy) != (x, y) && !still_five(&self.lm, fx, fy, opponent, &captured)
+            }) {
+                moves.push((x, y));
+            }
+        }
     }
 
     /// The `n` legal moves of the player to move with the best tactical score
@@ -271,18 +297,43 @@ pub fn get_priority_moves_with_width(
 
     let scan = NodeScan::new(board, player, true);
 
-    let winning = scan.collect(player, |p| p.is_win(board, player));
+    // Fives and 5th pairs (always legal). Only those that win at once form
+    // the exclusive set: a five the opponent can break by a capture, or
+    // answer with a 5th pair, is only a forcing move (issue #50).
+    let fives = scan.collect(player, |p| p.is_win(board, player), |_| true);
+    let (winning, fives): (Vec<_>, Vec<_>) = fives
+        .into_iter()
+        .partition(|&(x, y)| wins_at_once(board, x, y, player));
     if !winning.is_empty() {
         return winning;
     }
 
-    let blocking = scan.collect_blocks(|p| p.is_win(board, opponent));
+    // Defend against the opponent's fives and 5th pairs: occupy the cell
+    // (if legal for the side to move) or capture a stone of the line
+    // (issue #51). The side to move's own (non-winning) fives stay candidates.
+    let mut blocking = scan.collect(
+        opponent,
+        |p| p.is_win(board, opponent),
+        |i| scan.valid(i, player),
+    );
+    scan.push_line_breaking_captures(board, &mut blocking);
     if !blocking.is_empty() {
+        for m in fives {
+            if !blocking.contains(&m) {
+                blocking.push(m);
+            }
+        }
         return blocking;
     }
 
-    let threats4 = scan.collect(player, |p| p.max_window() >= 4);
-    let defense4 = scan.collect_blocks(|p| p.max_window() >= 4);
+    // Own 4-threats (fives included), then the opponent's 4-threats that the
+    // opponent may play (legal for them) and the side to move may occupy.
+    let threats4 = scan.collect_legal(player, |p| p.max_window() >= 4);
+    let defense4 = scan.collect(
+        opponent,
+        |p| p.max_window() >= 4,
+        |i| scan.valid(i, opponent) && scan.valid(i, player),
+    );
     if !threats4.is_empty() || !defense4.is_empty() {
         let mut combined = threats4;
         for m in defense4 {
@@ -304,6 +355,47 @@ pub fn get_priority_moves_with_width(
     }
 
     scan.top_by_tactical_score(board, width, |_| true)
+}
+
+/// Whether `player` playing (x, y) wins at once, as the search sees it
+/// (`check_victory_fast` after the move): a 5th pair, or a five the opponent
+/// can neither break by a capture nor answer with a 5th pair. Only called on
+/// the rare cells that make a five or a 5th pair.
+fn wins_at_once(board: &mut Board, x: usize, y: usize, player: Cell) -> bool {
+    let undo = board.make_move(x, y, player);
+    let win = check_victory_fast(board) == Victory::Win(player);
+    board.undo_move(&undo);
+    win
+}
+
+/// Opponent stones `player` would capture by playing (x, y) (at most 8 pairs).
+fn captured_stones(board: &Board, x: usize, y: usize, player: Cell) -> Captured {
+    let mut out = Captured::EMPTY;
+    let mask = board.capture_mask(x, y, player);
+    for (bit, &(dx, dy)) in SIGNED_DIRECTIONS.iter().enumerate() {
+        if mask & (1 << bit) != 0 {
+            for k in 1..=2 {
+                out.push((x as i32 + k * dx) as usize, (y as i32 + k * dy) as usize);
+            }
+        }
+    }
+    out
+}
+
+/// Whether `player` playing the empty cell (x, y) still makes a five once
+/// the `removed` stones are gone.
+fn still_five(lm: &LineMasks, x: usize, y: usize, player: Cell, removed: &Captured) -> bool {
+    DIRECTIONS.iter().enumerate().any(|(d, &(dx, dy))| {
+        let mut a = lm.around(x, y, d, player);
+        for (sx, sy) in removed.iter() {
+            let (ox, oy) = (sx as i32 - x as i32, sy as i32 - y as i32);
+            let k = if dx != 0 { ox * dx } else { oy * dy };
+            if (ox, oy) == (k * dx, k * dy) && k.abs() <= lines::C as i32 {
+                a.own &= !(1 << (lines::C as i32 + k));
+            }
+        }
+        lines::line_after_move(&a, (false, false), true).0 as usize >= WIN_LINE
+    })
 }
 
 /// Captures that break the five the opponent just completed (endgame capture
@@ -336,7 +428,7 @@ fn find_five_breaking_moves(board: &mut Board, player: Cell) -> Vec<(usize, usiz
 #[cfg(test)]
 pub fn find_winning_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)> {
     let scan = NodeScan::new(board, player, false);
-    scan.collect(player, |p| p.is_win(board, player))
+    scan.collect_legal(player, |p| p.is_win(board, player))
 }
 
 #[cfg(test)]
@@ -346,7 +438,7 @@ pub fn find_threat_moves(
     target_length: i32,
 ) -> Vec<(usize, usize)> {
     let scan = NodeScan::new(board, player, false);
-    scan.collect(player, |p| p.max_window() >= target_length)
+    scan.collect_legal(player, |p| p.max_window() >= target_length)
 }
 
 /// Get only tactical moves (captures and 4-threats) for quiescence search,
@@ -540,6 +632,35 @@ mod tests {
         assert!(
             branch_hits.iter().all(|&h| h > 10),
             "random positions too tame: {branch_hits:?}"
+        );
+    }
+
+    /// Issues #50 / #51 on random positions: fives that do not win at once
+    /// and captures that break an opponent's five, same moves as the oracle.
+    #[test]
+    fn non_winning_fives_and_capture_blocks_match_reference() {
+        let (mut non_winning_fives, mut capture_blocks) = (0, 0);
+        for mut b in random_positions(5, 150, 90) {
+            for player in [Cell::Black, Cell::White] {
+                let new = get_priority_moves(&mut b, player);
+                assert_eq!(new, reference::get_priority_moves(&mut b, player));
+                if find_five_breaking_moves(&mut b, player).is_empty() {
+                    let fives = find_winning_moves(&mut b, player);
+                    non_winning_fives += usize::from(!fives.is_empty() && new != fives);
+                    let threats = find_winning_moves(&mut b, player.opponent());
+                    capture_blocks += usize::from(new.iter().any(|&(x, y)| {
+                        b.capture_mask(x, y, player) != 0
+                            && !threats.contains(&(x, y))
+                            && !fives.contains(&(x, y))
+                            && !threats.is_empty()
+                    }));
+                }
+            }
+        }
+        eprintln!("{non_winning_fives} non-winning fives, {capture_blocks} capture blocks");
+        assert!(
+            non_winning_fives > 10 && capture_blocks > 10,
+            "too few cases: {non_winning_fives} non-winning fives, {capture_blocks} capture blocks"
         );
     }
 }
