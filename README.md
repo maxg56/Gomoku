@@ -80,10 +80,10 @@ Le code des règles est dans `src/board.rs` (pose, captures, hash) et `src/rules
 
 ### Règle de capture en fin de partie
 
-Un alignement de 5 ne gagne que si l'adversaire ne peut pas le casser en capturant une paire au coup suivant.
+Un alignement de 5 ne gagne que si l'adversaire ne peut pas le casser en capturant une paire au coup suivant, ni, s'il a déjà 4 paires, capturer **n'importe quelle** paire du joueur aligné (sa 5ᵉ paire le ferait gagner par capture).
 
-- **Dans la GUI** (`check_victory`) : si une pierre de l'alignement est capturable et que la retirer casse l'alignement, la partie continue. L'adversaire doit **jouer** la capture. S'il la joue et que c'est sa 5ᵉ paire (il en avait déjà 4), il gagne par capture. S'il joue autre chose, l'alignement est toujours là et gagne au coup suivant. **On n'accorde jamais la victoire à l'adversaire à 4 paires tant que la capture n'est pas jouée.**
-- **Dans la recherche** (`check_victory_fast`) : un 5 formé par le dernier coup ne gagne que s'il contient 5 pierres consécutives non capturables. Sinon la recherche continue : au nœud suivant, seules les captures qui cassent le 5 (ou qui font la 5ᵉ paire) sont générées ; si le 5 est encore là au coup d'après (`prev_move`), il gagne.
+- **Dans la GUI** (`check_victory`) : si une pierre de l'alignement est capturable et que la retirer casse l'alignement, la partie continue. L'adversaire doit **jouer** la capture. S'il la joue et que c'est sa 5ᵉ paire (il en avait déjà 4), il gagne par capture. S'il joue autre chose, l'alignement est toujours là et gagne au coup suivant. **On n'accorde jamais la victoire à l'adversaire à 4 paires tant que la capture n'est pas jouée.** Si l'adversaire a 4 paires et qu'une paire du joueur aligné est capturable ailleurs sur le plateau, la partie continue aussi, même si l'alignement est incassable.
+- **Dans la recherche** (`check_victory_fast`) : un 5 formé par le dernier coup ne gagne que s'il contient 5 pierres consécutives non capturables, et que l'adversaire n'a pas 4 paires avec une paire à capturer ailleurs. Sinon la recherche continue : au nœud suivant, seules les captures qui cassent le 5 (ou qui font la 5ᵉ paire) sont générées ; si le 5 est encore là au coup d'après (`prev_move`), il gagne.
 
 ### Double-trois interdit, double-quatre légal
 

@@ -255,6 +255,7 @@ Pour chacune des 8 directions à partir de la pierre posée `P` : si les cases +
 
 1. On cherche un alignement de 5 pour le joueur au trait (un 5 qu'il n'a pas cassé à son tour : il gagne), puis pour celui qui vient de jouer.
 2. Pour ce dernier, on teste chaque pierre de l'alignement : si elle est capturable (`is_capturable`) et que, sans elle, il n'y a plus d'alignement gagnant, la ligne peut être **cassée** → **pas de victoire**, la partie continue.
+   De même si l'adversaire a déjà 4 paires et qu'une paire du joueur aligné est capturable **n'importe où** sur le plateau (`has_capturable_pair`) : sa 5ᵉ paire le ferait gagner par capture, même si l'alignement est incassable (issue #37).
 3. L'adversaire doit **jouer** la capture. Si c'est sa 5ᵉ paire (il en avait 4), il gagne par capture au test suivant. S'il joue autre chose, le 5 est encore là et gagne au test suivant (étape 1).
 4. On n'accorde jamais la victoire à l'adversaire à 4 paires **avant** qu'il ait joué la capture (test `endgame_opponent_at_four_pairs_wins_by_breaking_capture`).
 
@@ -262,7 +263,7 @@ Pour chacune des 8 directions à partir de la pierre posée `P` : si les cases +
 
 1. Captures ≥ 5 → victoire.
 2. Si l'avant-dernier coup (`prev_move`) avait fait un 5 et qu'il est toujours sur le plateau (`has_five_around`, qui gère aussi le cas où la pierre de `prev_move` a été capturée), son auteur gagne : l'adversaire a eu sa chance et ne l'a pas cassé.
-3. Si le dernier coup fait un 5 qui contient 5 pierres consécutives **non capturables**, il gagne tout de suite. Sinon (5 cassable, test conservateur) la recherche continue, et au nœud suivant le générateur ne propose **que** les captures qui cassent le 5 ou font la 5ᵉ paire (`find_five_breaking_moves`). Le null-move et le coup TT sont désactivés dans ce cas.
+3. Si le dernier coup fait un 5 qui contient 5 pierres consécutives **non capturables**, il gagne tout de suite, sauf si l'adversaire a 4 paires et une paire à capturer ailleurs (`has_capturable_pair`, scan complet, mais seulement dans ce cas rare : le chemin courant ne change pas). Sinon (5 cassable, test conservateur, ou 5ᵉ paire possible) la recherche continue, et au nœud suivant le générateur ne propose **que** les captures qui cassent le 5 ou font la 5ᵉ paire (`find_five_breaking_moves`). Le null-move et le coup TT sont désactivés dans ce cas.
 
 L'heuristique reste cohérente : un 5 cassable vaut une menace (quatre ouvert), pas une victoire.
 

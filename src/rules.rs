@@ -56,6 +56,14 @@ pub fn check_victory(board: &Board) -> Victory {
                                     }
                                 }
                             }
+                            // An opponent at 4 pairs may also capture any other pair
+                            // of the aligned player: that 5th pair wins by capture.
+                            if !can_break
+                                && board.captures(next_player) >= 4
+                                && has_capturable_pair(board, last_player)
+                            {
+                                can_break = true;
+                            }
                             if can_break {
                                 // The game goes on: the opponent must actually play the
                                 // breaking capture. If they do and it is their 5th pair,
@@ -75,6 +83,13 @@ pub fn check_victory(board: &Board) -> Victory {
         }
     }
     Victory::None
+}
+
+/// Whether the opponent of `player` could capture a pair of `player` stones
+/// anywhere on the board on their next move.
+fn has_capturable_pair(board: &Board, player: Cell) -> bool {
+    (0..BOARD_SIZE)
+        .any(|y| (0..BOARD_SIZE).any(|x| board.cells[y][x] == player && board.is_capturable(x, y)))
 }
 
 /// Simple victory check (no endgame capture rule, used for recursion guard)
@@ -326,8 +341,9 @@ fn five_status_through(board: &Board, x: usize, y: usize, player: Cell) -> FiveS
 }
 
 /// Whether the stone at `board.last_move` is part of an alignment of 5+.
-/// Once `check_victory_fast` returned `None`, such a five is a breakable one:
-/// the player to move must break it by a capture or lose.
+/// Once `check_victory_fast` returned `None`, such a five is a breakable one
+/// (or the opponent is at 4 pairs with a pair to capture): the player to move
+/// must break it, or win, by a capture or lose.
 pub fn last_move_in_five(board: &Board) -> bool {
     let Some((lx, ly)) = board.last_move else {
         return false;
@@ -372,8 +388,8 @@ pub fn has_five_around(board: &Board, x: usize, y: usize, player: Cell) -> bool 
 /// tree.
 ///
 /// - A five made by the last move wins only if the opponent cannot break it by a
-///   capture. If it is breakable, the search continues so the opponent can try
-///   (a capture that is their 5th pair then wins via the capture count).
+///   capture, nor capture any pair as their 5th. Otherwise the search continues
+///   so the opponent can try (a 5th pair then wins via the capture count).
 /// - A five through `prev_move` still on the board means the opponent just had
 ///   their chance to break it and did not: its owner wins.
 pub fn check_victory_fast(board: &Board) -> Victory {
@@ -399,6 +415,11 @@ pub fn check_victory_fast(board: &Board) -> Victory {
         }
 
         if five_status_through(board, lx, ly, cell) == FiveStatus::Unbreakable {
+            // Opponent at 4 pairs with any pair to capture: the game goes on
+            // (rare, so the full scan stays out of the common path).
+            if board.captures(cell.opponent()) >= 4 && has_capturable_pair(board, cell) {
+                return Victory::None;
+            }
             return Victory::Win(cell);
         }
         return Victory::None;

@@ -452,6 +452,59 @@ fn endgame_opponent_at_four_pairs_must_play_the_capture() {
     assert_eq!(check_victory(&board), Victory::Win(Cell::White));
 }
 
+/// Issue #37: Black completes an unbreakable five on row 2 (cols 2..6) by
+/// playing (6,2), while the black pair (10,10),(11,10), flanked by White at
+/// (9,10), can be captured elsewhere by White playing (12,10).
+fn endgame_five_with_remote_pair(white_pairs: u8) -> Board {
+    let mut board = Board::new();
+    for i in 2..6 {
+        board.cells[2][i] = Cell::Black;
+    }
+    board.cells[10][10] = Cell::Black;
+    board.cells[10][11] = Cell::Black;
+    board.cells[10][9] = Cell::White;
+    board.white_captures = white_pairs;
+    board.recompute_hash();
+    board.make_move(15, 15, Cell::White);
+    board.make_move(6, 2, Cell::Black);
+    board
+}
+
+#[test]
+fn endgame_opponent_at_four_pairs_can_capture_any_pair() {
+    let mut board = endgame_five_with_remote_pair(4);
+    // The five cannot be broken, but White may win by capturing a 5th pair.
+    assert_eq!(check_victory_fast(&board), Victory::None);
+    assert_eq!(check_victory(&board), Victory::None);
+
+    board.make_move(12, 10, Cell::White);
+    assert_eq!(board.white_captures, 5);
+    assert_eq!(check_victory_fast(&board), Victory::Win(Cell::White));
+    assert_eq!(check_victory(&board), Victory::Win(Cell::White));
+}
+
+#[test]
+fn endgame_opponent_at_four_pairs_not_capturing_loses() {
+    let mut board = endgame_five_with_remote_pair(4);
+    board.make_move(0, 0, Cell::White);
+    assert_eq!(check_victory_fast(&board), Victory::Win(Cell::Black));
+    assert_eq!(check_victory(&board), Victory::Win(Cell::Black));
+}
+
+#[test]
+fn endgame_remote_pair_ignored_below_four_pairs() {
+    let board = endgame_five_with_remote_pair(3);
+    assert_eq!(check_victory_fast(&board), Victory::Win(Cell::Black));
+    assert_eq!(check_victory(&board), Victory::Win(Cell::Black));
+}
+
+#[test]
+fn endgame_ai_at_four_pairs_captures_fifth_pair() {
+    let board = endgame_five_with_remote_pair(4);
+    let mut ai = MinimaxAI::new(6, 400);
+    assert_eq!(ai.get_best_move(&board), (12, 10));
+}
+
 #[test]
 fn endgame_ai_breaks_breakable_five() {
     let board = endgame_five(true);
