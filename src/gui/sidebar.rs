@@ -1,6 +1,7 @@
 use eframe::egui;
 
 use crate::ai::heuristic;
+use crate::ai::minimax::{WIN_SCORE, WIN_THRESHOLD};
 use crate::board::*;
 
 use super::ai_worker::AiSlot;
@@ -20,12 +21,14 @@ pub(super) fn coord_name(x: usize, y: usize) -> String {
     format!("{}{}", (b'A' + c as u8) as char, BOARD_SIZE - y)
 }
 
-/// Search score, with forced wins/losses shown as such.
+/// Search score, with forced wins/losses shown as such, with their distance
+/// in plies from the position searched (`WIN_SCORE - ply`, issue #53).
 fn fmt_score(score: i32) -> String {
-    if score >= i32::MAX / 4 {
-        String::from("win")
-    } else if score <= i32::MIN / 4 {
-        String::from("loss")
+    let plies = |n: i32| format!("{n} {}", if n == 1 { "ply" } else { "plies" });
+    if score >= WIN_THRESHOLD {
+        format!("win ({})", plies(WIN_SCORE.saturating_sub(score)))
+    } else if score <= -WIN_THRESHOLD {
+        format!("loss ({})", plies(WIN_SCORE.saturating_add(score)))
     } else {
         score.to_string()
     }
@@ -488,12 +491,12 @@ impl GomokuApp {
             return;
         }
 
-        // Clamp to ±500_000 for display, treat ±MAX as ±1
+        // Clamp to ±500_000 for display, forced wins/losses are ±1
         let clamp = 500_000.0_f32;
         let to_display = |v: i32| -> f32 {
-            if v >= i32::MAX / 2 {
+            if v >= WIN_THRESHOLD {
                 1.0
-            } else if v <= i32::MIN / 2 {
+            } else if v <= -WIN_THRESHOLD {
                 -1.0
             } else {
                 (v as f32).clamp(-clamp, clamp) / clamp
@@ -673,5 +676,19 @@ impl GomokuApp {
             self.mode = GameMode::AIVsAI;
             self.reset();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn win_scores_show_their_distance() {
+        assert_eq!(fmt_score(WIN_SCORE - 1), "win (1 ply)");
+        assert_eq!(fmt_score(WIN_SCORE - 5), "win (5 plies)");
+        assert_eq!(fmt_score(-(WIN_SCORE - 4)), "loss (4 plies)");
+        assert_eq!(fmt_score(1_000_000), "1000000");
+        assert_eq!(fmt_score(-60_000), "-60000");
     }
 }

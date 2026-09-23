@@ -23,6 +23,16 @@ const NULL_MOVE_HASH_XOR: u64 = 0x9E3779B97F4A7C15;
 /// read back an entry written for the other colour (issue #12).
 const PERSPECTIVE_KEY_WHITE: (u64, u64) = (0xD1B54A32D192ED03, 0x8CB92BA72F3D8DD7);
 
+/// A win reached `ply` moves below the root scores `WIN_SCORE - ply` (a loss
+/// `-(WIN_SCORE - ply)`): faster wins and slower losses are preferred, and the
+/// value does not depend on the iteration depth. The TT stores it relative to
+/// the node instead (issue #53, see `transposition.rs`).
+pub const WIN_SCORE: i32 = i32::MAX / 2;
+/// Scores at or beyond `±WIN_THRESHOLD` are forced wins / losses. The ply
+/// never exceeds the maximum depth (≤ 30), far below the margin; heuristic
+/// values stay below a few million.
+pub const WIN_THRESHOLD: i32 = WIN_SCORE - 1_000;
+
 /// Bounds and best result of an interior node while its children are searched.
 struct NodeState {
     alpha: i32,
@@ -49,8 +59,11 @@ pub struct MinimaxAI {
     /// XOR mask applied to the board hashes for TT access (see `PERSPECTIVE_KEY_WHITE`).
     tt_key: (u64, u64),
     /// Nominal depth of the current iterative-deepening iteration (the ply of
-    /// a node is `iter_depth - depth`).
+    /// a node is `iter_depth - depth`, null moves aside).
     iter_depth: i32,
+    /// Distance from the root of the node being searched (moves and null
+    /// moves), for the win scores and their TT conversion (issue #53).
+    ply: i32,
     pub reached_depth: i32,
     pub last_search_time_ms: u64,
     pub last_nodes: u64,
@@ -72,6 +85,7 @@ impl MinimaxAI {
             node_limit: u64::MAX,
             tt_key: (0, 0),
             iter_depth: 0,
+            ply: 0,
             reached_depth: 0,
             last_search_time_ms: 0,
             last_nodes: 0,
@@ -108,6 +122,10 @@ impl MinimaxAI {
         };
         let moves = get_priority_moves(&mut root, player);
 
+        // Empty only on a full board (issue #52): as soon as the board has an
+        // empty cell, some cell within distance 2 of a stone is legal (see
+        // `priority_moves_never_empty_on_open_board`), and the empty board
+        // gets the centre. There is no legal move to return then.
         if moves.is_empty() {
             return (BOARD_SIZE / 2, BOARD_SIZE / 2);
         }
@@ -167,7 +185,7 @@ impl MinimaxAI {
             }
 
             let (mut alpha, mut beta, mut delta) = match prev_score {
-                Some(s) if depth > 1 && s.abs() < i32::MAX / 4 => (
+                Some(s) if depth > 1 && s.abs() < WIN_THRESHOLD => (
                     s.saturating_sub(ASPIRATION_INIT_DELTA),
                     s.saturating_add(ASPIRATION_INIT_DELTA),
                     ASPIRATION_INIT_DELTA,
@@ -248,7 +266,9 @@ impl MinimaxAI {
             }
 
             let undo = heuristic::make_move_with_caches(board, x, y, player);
+            self.ply = 1;
             let value = self.minimax(board, depth - 1, alpha, beta, false, player, true);
+            self.ply = 0;
             board.undo_move(&undo);
 
             if value > best_value {
@@ -287,8 +307,8 @@ impl MinimaxAI {
         let victory = check_victory_fast(board);
         if victory != Victory::None {
             return match victory {
-                Victory::Win(w) if w == ai_player => i32::MAX / 2 + depth,
-                Victory::Win(_) => -(i32::MAX / 2) - depth,
+                Victory::Win(w) if w == ai_player => WIN_SCORE - self.ply,
+                Victory::Win(_) => -(WIN_SCORE - self.ply),
                 _ => unreachable!(),
             };
         }
@@ -299,7 +319,7 @@ impl MinimaxAI {
 
         let hash = board.zobrist_hash ^ self.tt_key.0;
         let hash2 = board.zobrist_hash2 ^ self.tt_key.1;
-        if let Some(cached) = self.tt.lookup(hash, hash2, depth, alpha, beta) {
+        if let Some(cached) = self.tt.lookup(hash, hash2, depth, alpha, beta, self.ply) {
             return cached;
         }
 
@@ -320,6 +340,7 @@ impl MinimaxAI {
             let old_hash = board.zobrist_hash;
             board.turn = current_player.opponent();
             board.zobrist_hash ^= NULL_MOVE_HASH_XOR;
+            self.ply += 1;
 
             let prune = if is_maximizing {
                 self.minimax(
@@ -343,6 +364,7 @@ impl MinimaxAI {
                 ) <= alpha
             };
 
+            self.ply -= 1;
             board.turn = old_turn;
             board.zobrist_hash = old_hash;
 
@@ -389,6 +411,7 @@ impl MinimaxAI {
                 moves.retain(|&m| m != mv);
             }
             if moves.is_empty() && node.searched == 0 {
+                // No legal move only on a full board (issue #52): a draw.
                 return 0;
             }
 
@@ -436,8 +459,15 @@ impl MinimaxAI {
         } else {
             NodeType::Exact
         };
-        self.tt
-            .store(hash, hash2, depth, value, node_type, best_move_found);
+        self.tt.store(
+            hash,
+            hash2,
+            depth,
+            value,
+            node_type,
+            best_move_found,
+            self.ply,
+        );
         value
     }
 
@@ -461,6 +491,7 @@ impl MinimaxAI {
         let (alpha, beta) = (node.alpha, node.beta);
         let child_max = !is_maximizing;
         let undo = heuristic::make_move_with_caches(board, x, y, current_player);
+        self.ply += 1;
         let v = if node.searched == 0 {
             self.minimax(board, depth - 1, alpha, beta, child_max, ai_player, true)
         } else {
@@ -484,6 +515,7 @@ impl MinimaxAI {
                 nw
             }
         };
+        self.ply -= 1;
         board.undo_move(&undo);
         node.searched += 1;
 
@@ -700,5 +732,164 @@ mod tests {
         let shared_move = shared.get_best_move(&after);
         assert_eq!(shared_move, fresh_move);
         assert_eq!(shared.last_score, fresh_score);
+    }
+
+    /// Black to move has an open three on row 9 (open four now, five on ply
+    /// 3) and a closed vertical three at x = 14 (four now, White's forced
+    /// block, then the open four: five on ply 5).
+    fn open_three_and_closed_three() -> Board {
+        let mut b = Board::new();
+        for &(x, y) in &[(7, 9), (8, 9), (9, 9), (14, 3), (14, 4), (14, 5)] {
+            b.cells[y][x] = Cell::Black;
+        }
+        b.cells[2][14] = Cell::White;
+        b.turn = Cell::Black;
+        b.recompute_hash();
+        b
+    }
+
+    /// Issue #53: a forced win scores `WIN_SCORE - ply` whatever the depth
+    /// of the search (it used to be `i32::MAX / 2 + remaining depth`).
+    #[test]
+    fn win_score_is_distance_from_root() {
+        let b = open_three_and_closed_three();
+        for depth in 3..=7 {
+            let mut ai = MinimaxAI::new(depth, 600_000);
+            let mv = ai.get_best_move(&b);
+            assert!(mv == (6, 9) || mv == (10, 9), "depth {depth}: {mv:?}");
+            assert_eq!(ai.last_score, WIN_SCORE - 3, "depth {depth}");
+        }
+    }
+
+    /// Issue #53: win scores read from the TT (not cleared between searches)
+    /// must mean the same distance as freshly searched ones. Before the fix,
+    /// entries of a depth-9 search came back 4 plies "faster" in a depth-5
+    /// search of the same position (and, through transpositions, of a later
+    /// one): a TT-backed slow win could outscore a fresh fast win.
+    #[test]
+    fn win_scores_from_the_tt_keep_their_distance() {
+        let b = open_three_and_closed_three();
+        let mut fresh = MinimaxAI::new(5, 600_000);
+        fresh.get_best_move(&b);
+
+        let mut shared = MinimaxAI::new(9, 600_000);
+        shared.get_best_move(&b);
+        assert_eq!(shared.last_score, WIN_SCORE - 3);
+        shared.max_depth = 5;
+        let mv = shared.get_best_move(&b);
+        assert!(mv == (6, 9) || mv == (10, 9), "{mv:?}");
+        assert_eq!(shared.last_score, fresh.last_score);
+
+        // A later position (Black's four and White's block played first):
+        // entries stored at ply 2+ of the first search are read at ply 0+.
+        let mut later = b.clone();
+        later.make_move(14, 6, Cell::Black);
+        later.make_move(14, 7, Cell::White);
+        let mut fresh_later = MinimaxAI::new(5, 600_000);
+        fresh_later.get_best_move(&later);
+        assert_eq!(fresh_later.last_score, WIN_SCORE - 3);
+        shared.max_depth = 9;
+        shared.get_best_move(&b);
+        shared.max_depth = 5;
+        shared.get_best_move(&later);
+        assert_eq!(shared.last_score, WIN_SCORE - 3);
+    }
+
+    /// A full-board pattern without five: Black where `(x + 2y) / 2` is even.
+    fn full_board() -> Board {
+        let mut b = Board::new();
+        for y in 0..BOARD_SIZE {
+            for x in 0..BOARD_SIZE {
+                b.cells[y][x] = if ((x + 2 * y) / 2) % 2 == 0 {
+                    Cell::Black
+                } else {
+                    Cell::White
+                };
+            }
+        }
+        b.recompute_hash();
+        b
+    }
+
+    /// Issue #52: once the board is full, the move generators return nothing
+    /// (they used to return the occupied centre, which the search then
+    /// "played" and undid, emptying (9, 9) in its board) and the node is a
+    /// draw. Filling the last cell must score as a draw, not as a loss.
+    #[test]
+    fn full_board_is_a_draw_in_the_search() {
+        use crate::ai::move_gen::get_tactical_moves;
+        use crate::rules::check_victory;
+
+        let mut full = full_board();
+        assert_eq!(check_victory(&full), Victory::None);
+        for player in [Cell::Black, Cell::White] {
+            assert!(get_priority_moves(&mut full, player).is_empty());
+            assert!(get_tactical_moves(&mut full, player).is_empty());
+        }
+
+        let mut checked = 0;
+        for &(x, y) in &[(0, 0), (18, 18), (9, 9), (3, 7), (12, 5)] {
+            for player in [Cell::Black, Cell::White] {
+                let mut b = full.clone();
+                b.cells[y][x] = Cell::Empty;
+                b.turn = player;
+                b.recompute_hash();
+                // Only positions where the last move neither captures nor wins.
+                let mut after = b.clone();
+                let undo = after.make_move(x, y, player);
+                if undo.captured.iter().next().is_some() || check_victory(&after) != Victory::None {
+                    continue;
+                }
+                let mut ai = MinimaxAI::new(4, 600_000);
+                assert_eq!(ai.get_best_move(&b), (x, y));
+                assert_eq!(ai.last_score, 0, "({x}, {y}) {player:?}");
+                checked += 1;
+            }
+        }
+        assert!(checked >= 4, "only {checked} positions checked");
+    }
+
+    /// Issue #52: the move list is never empty while the board has a stone
+    /// and an empty cell, and every move in it is legal. Proof sketch (the
+    /// double-three needs two lines where the played stone has an empty cell
+    /// on both sides): if (18, 18) holds a stone, the last empty cell in
+    /// reading order is legal (no empty cell after it on its lines) and next
+    /// to a stone; otherwise, with `s` the last stone in reading order,
+    /// `s + (1, 2)` (or an edge cell next to `s`) is empty, within distance 2
+    /// of `s`, and can form a free-three on one line at most.
+    #[test]
+    fn priority_moves_never_empty_on_open_board() {
+        use crate::rules::is_valid_move;
+        use rand::{rngs::StdRng, Rng, SeedableRng};
+
+        let mut rng = StdRng::seed_from_u64(52);
+        for i in 0..3000 {
+            let density = [0.02, 0.1, 0.3, 0.6, 0.9, 0.98][i % 6];
+            let mut b = Board::new();
+            for y in 0..BOARD_SIZE {
+                for x in 0..BOARD_SIZE {
+                    if rng.gen_bool(density) {
+                        b.cells[y][x] = if rng.gen_bool(0.5) {
+                            Cell::Black
+                        } else {
+                            Cell::White
+                        };
+                    }
+                }
+            }
+            b.recompute_hash();
+            let cells = b.cells.iter().flatten();
+            let empty = cells.clone().filter(|&&c| c == Cell::Empty).count();
+            if empty == 0 || empty == BOARD_SIZE * BOARD_SIZE {
+                continue;
+            }
+            for player in [Cell::Black, Cell::White] {
+                let moves = get_priority_moves(&mut b, player);
+                assert!(!moves.is_empty(), "board {i}, {player:?}");
+                for &(x, y) in &moves {
+                    assert!(is_valid_move(&b, x, y, player), "board {i}: {x},{y}");
+                }
+            }
+        }
     }
 }

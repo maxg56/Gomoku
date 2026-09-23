@@ -134,7 +134,8 @@ impl LineMasks {
                 }
             }
         }
-        if list.is_empty() {
+        // Empty board: the centre. Full board: nothing (issue #52).
+        if list.is_empty() && occ.iter().all(|&row| row == 0) {
             list.push(BOARD_SIZE / 2, BOARD_SIZE / 2);
         }
         list

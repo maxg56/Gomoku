@@ -551,7 +551,7 @@ impl Board {
 
     /// Allocation-free `find_nearby_moves`: same cells, same order (stones in
     /// row-major order, then their neighbourhood row by row). Returns the
-    /// centre when the board is empty.
+    /// centre when the board is empty, nothing when it is full.
     pub fn nearby_moves(&self, radius: i32) -> MoveList {
         let mut seen = [0u32; BOARD_SIZE];
         let mut list = MoveList::new();
@@ -580,7 +580,9 @@ impl Board {
             }
         }
 
-        if list.is_empty() {
+        // Empty list: empty board (play the centre) or full board (no move;
+        // the centre would be an occupied cell, issue #52).
+        if list.is_empty() && self.cells.iter().flatten().all(|&c| c == Cell::Empty) {
             list.push(BOARD_SIZE / 2, BOARD_SIZE / 2);
         }
         list

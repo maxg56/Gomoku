@@ -8,6 +8,13 @@
 //! Entries are NOT cleared between moves: reuse across moves and across
 //! iterative-deepening depths is a net win. A generation counter, bumped at
 //! every search, lets new entries replace stale ones first.
+//!
+//! Win / loss scores (`WIN_SCORE - ply from the root`) are stored as a
+//! distance from the node and converted back to the probing node's ply
+//! (issue #53): the same entry is read at other plies, in other iterations
+//! and in later searches, whose roots differ.
+
+use super::minimax::WIN_THRESHOLD;
 
 const TT_SIZE: usize = 1 << 20; // 1 M slots ≈ 24 MB
 const TT_MASK: usize = TT_SIZE - 1;
@@ -54,6 +61,33 @@ const EMPTY_ENTRY: TTEntry = TTEntry {
     best_x: 255,
     best_y: 255,
 };
+
+/// Root-relative score → node-relative score for storage. A win `ply_win`
+/// plies below the root, seen from a node at `ply`, is stored as a win
+/// `ply_win - ply` plies below that node. Shifting a bound by the same amount
+/// keeps it a valid bound, so every node type is converted alike.
+#[inline]
+fn value_to_tt(value: i32, ply: i32) -> i32 {
+    if value >= WIN_THRESHOLD {
+        value.saturating_add(ply)
+    } else if value <= -WIN_THRESHOLD {
+        value.saturating_sub(ply)
+    } else {
+        value
+    }
+}
+
+/// Inverse of `value_to_tt` for a node at `ply`.
+#[inline]
+fn value_from_tt(value: i32, ply: i32) -> i32 {
+    if value >= WIN_THRESHOLD {
+        value.saturating_sub(ply)
+    } else if value <= -WIN_THRESHOLD {
+        value.saturating_add(ply)
+    } else {
+        value
+    }
+}
 
 impl TTEntry {
     #[inline]
@@ -105,6 +139,8 @@ impl TranspositionTable {
         self.table.get(hash as usize & TT_MASK)
     }
 
+    /// Value usable at a node at `ply` from the root, searched to `depth`
+    /// with the window `(alpha, beta)`.
     pub fn lookup(
         &mut self,
         hash: u64,
@@ -112,12 +148,13 @@ impl TranspositionTable {
         depth: i32,
         alpha: i32,
         beta: i32,
+        ply: i32,
     ) -> Option<i32> {
         let e = self.slot(hash)?;
         if !e.matches(hash, hash2) || (e.depth as i32) < depth {
             return None;
         }
-        let value = e.value;
+        let value = value_from_tt(e.value, ply);
         let usable = match e.node_type() {
             0 => true,
             1 => value >= beta,
@@ -132,6 +169,9 @@ impl TranspositionTable {
         }
     }
 
+    /// Store the result of a node at `ply` from the root (`value` is
+    /// root-relative, as the search returns it).
+    #[allow(clippy::too_many_arguments)]
     pub fn store(
         &mut self,
         hash: u64,
@@ -140,6 +180,7 @@ impl TranspositionTable {
         value: i32,
         node_type: NodeType,
         best_move: Option<(usize, usize)>,
+        ply: i32,
     ) {
         if self.table.is_empty() {
             return;
@@ -163,7 +204,7 @@ impl TranspositionTable {
         self.table[idx] = TTEntry {
             hash,
             verify: hash2,
-            value,
+            value: value_to_tt(value, ply),
             depth: depth.clamp(0, i8::MAX as i32) as i8,
             flags: node_type.to_bits() | (generation << 2),
             best_x: bx,
@@ -214,8 +255,8 @@ mod tests {
     #[test]
     fn lookup_and_store_before_allocation_are_noops() {
         let mut tt = TranspositionTable::new();
-        tt.store(1, 2, 3, 42, NodeType::Exact, Some((1, 1)));
-        assert_eq!(tt.lookup(1, 2, 3, i32::MIN, i32::MAX), None);
+        tt.store(1, 2, 3, 42, NodeType::Exact, Some((1, 1)), 0);
+        assert_eq!(tt.lookup(1, 2, 3, i32::MIN, i32::MAX, 0), None);
         assert_eq!(tt.get_best_move(1, 2), None);
     }
 
@@ -223,10 +264,10 @@ mod tests {
     fn store_then_lookup_roundtrip() {
         let mut tt = TranspositionTable::new();
         tt.new_search();
-        tt.store(12345, 678, 4, 99, NodeType::Exact, Some((3, 7)));
-        assert_eq!(tt.lookup(12345, 678, 4, i32::MIN, i32::MAX), Some(99));
-        assert_eq!(tt.lookup(12345, 678, 5, i32::MIN, i32::MAX), None);
-        assert_eq!(tt.lookup(12345, 679, 4, i32::MIN, i32::MAX), None);
+        tt.store(12345, 678, 4, 99, NodeType::Exact, Some((3, 7)), 0);
+        assert_eq!(tt.lookup(12345, 678, 4, i32::MIN, i32::MAX, 0), Some(99));
+        assert_eq!(tt.lookup(12345, 678, 5, i32::MIN, i32::MAX, 0), None);
+        assert_eq!(tt.lookup(12345, 679, 4, i32::MIN, i32::MAX, 0), None);
         assert_eq!(tt.get_best_move(12345, 678), Some((3, 7)));
     }
 
@@ -234,16 +275,61 @@ mod tests {
     fn stale_generation_is_replaced_by_shallower_entry() {
         let mut tt = TranspositionTable::new();
         tt.new_search();
-        tt.store(5, 1, 8, 10, NodeType::Exact, None);
+        tt.store(5, 1, 8, 10, NodeType::Exact, None, 0);
         // Same search: a shallower entry for another position colliding on
         // the same slot does not evict the deeper one.
         let colliding = 5 + TT_SIZE as u64;
-        tt.store(colliding, 2, 2, 20, NodeType::Exact, None);
-        assert_eq!(tt.lookup(5, 1, 8, i32::MIN, i32::MAX), Some(10));
+        tt.store(colliding, 2, 2, 20, NodeType::Exact, None, 0);
+        assert_eq!(tt.lookup(5, 1, 8, i32::MIN, i32::MAX, 0), Some(10));
         // Next search: the old deep entry is stale and gets replaced.
         tt.new_search();
-        tt.store(colliding, 2, 2, 20, NodeType::Exact, None);
-        assert_eq!(tt.lookup(colliding, 2, 2, i32::MIN, i32::MAX), Some(20));
-        assert_eq!(tt.lookup(5, 1, 8, i32::MIN, i32::MAX), None);
+        tt.store(colliding, 2, 2, 20, NodeType::Exact, None, 0);
+        assert_eq!(tt.lookup(colliding, 2, 2, i32::MIN, i32::MAX, 0), Some(20));
+        assert_eq!(tt.lookup(5, 1, 8, i32::MIN, i32::MAX, 0), None);
+    }
+
+    /// Issue #53: a win stored at one ply is read back at another ply as the
+    /// same distance from the node, not from the root.
+    #[test]
+    fn win_scores_are_node_relative() {
+        use crate::ai::minimax::WIN_SCORE;
+        let mut tt = TranspositionTable::new();
+        tt.new_search();
+        // Node at ply 3, win at ply 5 of that search (2 plies below the node).
+        tt.store(7, 7, 4, WIN_SCORE - 5, NodeType::Exact, None, 3);
+        // Same position reached at ply 1 or ply 6: still 2 plies below it.
+        assert_eq!(
+            tt.lookup(7, 7, 4, i32::MIN, i32::MAX, 1),
+            Some(WIN_SCORE - 3)
+        );
+        assert_eq!(
+            tt.lookup(7, 7, 2, i32::MIN, i32::MAX, 6),
+            Some(WIN_SCORE - 8)
+        );
+        // Losses mirror wins.
+        tt.store(9, 9, 4, -(WIN_SCORE - 4), NodeType::Exact, None, 1);
+        assert_eq!(
+            tt.lookup(9, 9, 4, i32::MIN, i32::MAX, 5),
+            Some(-(WIN_SCORE - 8))
+        );
+        // Ordinary scores are unchanged.
+        tt.store(11, 11, 4, 1_234_567, NodeType::Exact, None, 3);
+        assert_eq!(tt.lookup(11, 11, 4, i32::MIN, i32::MAX, 8), Some(1_234_567));
+    }
+
+    /// Issue #53: bounds are converted before being compared with the window.
+    #[test]
+    fn win_bounds_are_converted_before_the_window_test() {
+        use crate::ai::minimax::WIN_SCORE;
+        let mut tt = TranspositionTable::new();
+        tt.new_search();
+        // Lower bound "win within 4 plies" stored at ply 2 (root value WIN - 6).
+        tt.store(13, 13, 5, WIN_SCORE - 6, NodeType::LowerBound, None, 2);
+        // Read at ply 4: at least WIN - 8, which does not reach beta = WIN - 7.
+        assert_eq!(tt.lookup(13, 13, 5, 0, WIN_SCORE - 7, 4), None);
+        assert_eq!(
+            tt.lookup(13, 13, 5, 0, WIN_SCORE - 8, 4),
+            Some(WIN_SCORE - 8)
+        );
     }
 }
