@@ -498,6 +498,65 @@ fn double_four_is_legal_in_every_direction_pair() {
     }
 }
 
+#[test]
+fn five_with_double_three_is_legal_issue_38() {
+    // Verified repro: row y=9 x=5..8, (9,7), (9,8), (7,7), (8,8); Black plays
+    // (9,9): five horizontally + vertical and diagonal free-threes.
+    let mut b = Board::new();
+    for (x, y) in [
+        (5, 9),
+        (6, 9),
+        (7, 9),
+        (8, 9),
+        (9, 7),
+        (9, 8),
+        (7, 7),
+        (8, 8),
+    ] {
+        set(&mut b, x, y, Cell::Black);
+    }
+    assert!(is_valid_move(&b, 9, 9, Cell::Black));
+    assert!(is_valid_move_reference(&b, 9, 9, Cell::Black));
+    // Without the five (a four instead), the same move is a forbidden double-three.
+    set(&mut b, 5, 9, Cell::Empty);
+    assert!(!is_valid_move(&b, 9, 9, Cell::Black));
+    assert!(!is_valid_move_reference(&b, 9, 9, Cell::Black));
+}
+
+#[test]
+fn five_with_double_three_is_legal_in_every_direction() {
+    // Five along `da` (played stone at every position of the five) plus two
+    // free-threes along the other directions `db`, `dc` through the played stone.
+    let center = (9, 9);
+    for (i, &da) in LINE_DIRS.iter().enumerate() {
+        let others: Vec<_> = LINE_DIRS.iter().copied().filter(|&d| d != da).collect();
+        for j in 0..others.len() {
+            let (db, dc) = (others[j], others[(j + 1) % others.len()]);
+            for &player in &[Cell::Black, Cell::White] {
+                for played in 0..5 {
+                    let ctx = format!("{player:?} five {i} {da:?} #{played}, {db:?}+{dc:?}");
+                    let mut b = Board::new();
+                    place_simple_three(&mut b, center, db, player);
+                    place_simple_three(&mut b, center, dc, player);
+                    let five: Vec<_> = (0..5)
+                        .filter(|&k| k != played)
+                        .map(|k| off(center, da, k - played))
+                        .collect();
+                    // Only a four along `da`: four-three-three, a forbidden double-three.
+                    for &p in &five[..3] {
+                        set(&mut b, p.0, p.1, player);
+                    }
+                    assert!(!is_valid_move(&b, 9, 9, player), "four {ctx}");
+                    // Completing the five makes the move legal.
+                    set(&mut b, five[3].0, five[3].1, player);
+                    assert!(is_valid_move(&b, 9, 9, player), "five {ctx}");
+                    assert!(is_valid_move_reference(&b, 9, 9, player), "ref {ctx}");
+                }
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // make_move / undo_move restore the exact state over random sequences
 // ---------------------------------------------------------------------------

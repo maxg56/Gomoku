@@ -5,7 +5,9 @@
 //! `cargo test --release bench_100_moves_average -- --ignored --nocapture`.
 
 use crate::ai::heuristic::evaluate_position;
-use crate::ai::move_gen::{find_threat_moves, find_winning_moves};
+use crate::ai::move_gen::{
+    find_threat_moves, find_winning_moves, get_priority_moves, get_tactical_moves,
+};
 use crate::ai::MinimaxAI;
 use crate::board::*;
 use crate::rules::*;
@@ -222,6 +224,36 @@ fn winning_moves_found_at_both_ends_in_every_direction() {
             assert!(!wins.contains(&blocked));
         }
     }
+}
+
+/// Issue #38: a five that also makes a double free-three is legal, so the
+/// generator and the search must play it. The other end of the four is blocked.
+#[test]
+fn ai_plays_five_that_is_also_a_double_three() {
+    let black = [
+        (5, 9),
+        (6, 9),
+        (7, 9),
+        (8, 9),
+        (9, 7),
+        (9, 8),
+        (7, 7),
+        (8, 8),
+    ];
+    let mut b = board_with(&black, &[(4, 9)]);
+    b.turn = Cell::Black;
+    assert_eq!(find_winning_moves(&mut b, Cell::Black), vec![(9, 9)]);
+    assert_eq!(get_priority_moves(&mut b, Cell::Black), vec![(9, 9)]);
+    assert_eq!(get_tactical_moves(&mut b, Cell::Black)[0], (9, 9));
+    // White must block it (a legal move for White too).
+    b.turn = Cell::White;
+    assert!(get_priority_moves(&mut b, Cell::White).contains(&(9, 9)));
+
+    b.turn = Cell::Black;
+    let mut ai = MinimaxAI::new(10, 500);
+    assert_eq!(ai.get_best_move(&b), (9, 9));
+    b.make_move(9, 9, Cell::Black);
+    assert_eq!(check_victory(&b), Victory::Win(Cell::Black));
 }
 
 #[test]

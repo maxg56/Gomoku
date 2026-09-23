@@ -73,7 +73,8 @@ fn probe(around: &[Around; 4], exact: bool) -> Probe {
 }
 
 /// `rules::is_valid_move` for an empty cell, from the masks: a capturing move
-/// is always legal, otherwise it must not create two free-threes.
+/// or a move that makes a five is always legal, otherwise it must not create
+/// two free-threes. `p.line` is exact from 5 up, even for a non-exact probe.
 #[inline]
 fn is_valid(lm: &LineMasks, x: usize, y: usize, player: Cell, p: &Probe) -> bool {
     if p.pairs > 0 {
@@ -84,7 +85,7 @@ fn is_valid(lm: &LineMasks, x: usize, y: usize, player: Cell, p: &Probe) -> bool
         if lines::free_three_through(&lm.around(x, y, d, player)) {
             threes += 1;
             if threes > 1 {
-                return false;
+                return p.line as usize >= WIN_LINE;
             }
         }
     }
@@ -462,6 +463,29 @@ mod tests {
             forbidden > 20,
             "too few double-threes exercised ({forbidden})"
         );
+    }
+
+    /// Issue #38: a five that is also a double-three is legal for both
+    /// generators, as a winning move for Black and a blocking move for White.
+    #[test]
+    fn five_with_double_three_matches_reference() {
+        let mut b = Board::new();
+        for (x, y) in [(4, 9), (5, 9), (6, 9), (7, 9), (8, 9)] {
+            b.cells[y][x] = if x == 4 { Cell::White } else { Cell::Black };
+        }
+        for (x, y) in [(9, 7), (9, 8), (7, 7), (8, 8)] {
+            b.cells[y][x] = Cell::Black;
+        }
+        b.recompute_hash();
+        for player in [Cell::Black, Cell::White] {
+            let moves = get_priority_moves(&mut b, player);
+            assert_eq!(moves, vec![(9, 9)], "{player:?}");
+            assert_eq!(moves, reference::get_priority_moves(&mut b, player));
+            assert_eq!(
+                get_tactical_moves(&mut b, player),
+                reference::get_tactical_moves(&mut b, player)
+            );
+        }
     }
 
     #[test]

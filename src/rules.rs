@@ -189,8 +189,13 @@ pub fn is_double_three_move(board: &Board, x: usize, y: usize, player: Cell) -> 
     ) > 1
 }
 
-/// Check if a move is valid (not a double-three, unless it captures).
-/// Double-fours (and four-threes) are legal: the subject only forbids double-threes.
+/// Check if a move is valid (not a double-three, unless it captures or makes
+/// a five). Double-fours (and four-threes) are legal: the subject only forbids
+/// double-threes.
+///
+/// A move that completes an alignment of 5+ is always legal (issue #38): the
+/// win takes precedence over the double-three ban, whose purpose is to forbid
+/// an unstoppable threat, not a move that already wins.
 ///
 /// Allocation- and clone-free: the stone is placed virtually. Equivalent to
 /// cloning the board, placing the stone and running `is_double_three_move`
@@ -207,7 +212,26 @@ pub fn is_valid_move(board: &Board, x: usize, y: usize, player: Cell) -> bool {
     if board.capture_mask(x, y, player) != 0 {
         return true;
     }
-    !creates_double_three(board, x, y, player)
+    // The five test only runs on the rare double-three cells.
+    !creates_double_three(board, x, y, player) || completes_five(board, x, y, player)
+}
+
+/// Whether playing `player` at the empty cell (x,y) makes an alignment of 5+
+/// through it, the stone being placed virtually (no clone, no allocation).
+fn completes_five(board: &Board, x: usize, y: usize, player: Cell) -> bool {
+    let (xi, yi) = (x as i32, y as i32);
+    let is_player = |k: i32, dx: i32, dy: i32| {
+        let (nx, ny) = (xi + k * dx, yi + k * dy);
+        Board::in_bounds(nx, ny) && board.cells[ny as usize][nx as usize] == player
+    };
+    DIRECTIONS.iter().any(|&(dx, dy)| {
+        let reach = |s: i32| {
+            (1..WIN_LINE as i32)
+                .take_while(|&k| is_player(s * k, dx, dy))
+                .count()
+        };
+        1 + reach(1) + reach(-1) >= WIN_LINE
+    })
 }
 
 /// Cell codes for the virtual line used by `creates_double_three`.
@@ -275,6 +299,10 @@ pub fn is_valid_move_reference(board: &Board, x: usize, y: usize, player: Cell) 
     // Captures exempt from forbidden-move rules (per project spec)
     let captures = test_board.find_captures(x, y, player);
     if !captures.is_empty() {
+        return true;
+    }
+    // A five is always legal (issue #38).
+    if has_five_through(&test_board, x, y, player) {
         return true;
     }
 

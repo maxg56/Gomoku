@@ -225,7 +225,7 @@ La case vide supplémentaire des deux premières formes impose de la place pour 
 2. **Exception de capture** : si la pose capture au moins une paire (`capture_mask ≠ 0`), le coup est **légal**, même s'il crée un double-trois.
 3. Pour chacune des 4 directions, on construit une **ligne virtuelle de 11 cases** (décalages −5 à +5 autour de la case jouée) : la case jouée compte comme ma pierre (pose virtuelle, pas de clone du plateau), mes pierres = 1, vides = 0, pierre adverse ou hors plateau = bloqué (ne correspond à aucun motif).
 4. On teste les **6 fenêtres de 6 cases qui contiennent la case jouée** (débuts de −5 à 0) contre les 4 motifs. Comme la case jouée vaut « ma pierre » et que les cases 0 des motifs exigent du vide, un motif trouvé passe forcément **par la pierre jouée** : un free-three déjà présent ailleurs sur la ligne n'est pas compté (test `preexisting_free_three_elsewhere_does_not_count`).
-5. Une direction compte au plus 1. Si **deux directions ou plus** ont un free-three, le coup est **interdit**.
+5. Une direction compte au plus 1. Si **deux directions ou plus** ont un free-three, le coup est **interdit**, sauf s'il aligne 5 pierres ou plus (`completes_five` : suite comptée de part et d'autre de la pose virtuelle, dans les 4 directions ; voir 3.3). Ce test n'est fait que sur les rares cases à double-trois.
 
 Coût : 4 × 11 lectures + 4 × 6 × 4 comparaisons, sans allocation. La version sur masques (`free_three_through`) fait la même chose par décalages de bits ; les deux sont comparées à l'ancienne implémentation par clonage (`is_valid_move_reference`) sur des positions aléatoires.
 
@@ -233,6 +233,7 @@ Coût : 4 × 11 lectures + 4 × 6 × 4 comparaisons, sans allocation. La version
 
 - Le **double-quatre** et le **quatre-trois** sont légaux : le sujet n'interdit que le double-trois (tests `double_four_is_legal_in_every_direction_pair`, `audit_four_three_is_legal`).
 - Un double-trois créé **par une capture** est légal.
+- Un double-trois créé **par un coup qui aligne 5 ou plus** est légal (issue #38) : la victoire prime. Le sujet ne dit rien de ce cas ; c'est l'interprétation la plus répandue, et la plus cohérente avec le but de la règle : le double-trois est interdit parce qu'il crée deux menaces qu'on ne peut pas parer toutes les deux, alors qu'un 5 termine déjà la partie. L'interdire obligerait à refuser un coup gagnant, et l'adversaire n'aurait pas à bloquer un quatre dont la seule case gagnante serait « interdite », ce qui est contre-intuitif. Le 5 reste soumis à la règle de capture en fin de partie (4.3). Dans la génération de coups, `is_valid` (`move_gen.rs`) fait la même exception avec la longueur de suite de la sonde (`Probe::line ≥ 5`) : le coup est proposé comme coup gagnant, et comme blocage pour l'adversaire. Tests : `five_with_double_three_is_legal_issue_38`, `five_with_double_three_is_legal_in_every_direction`, `five_with_double_three_matches_reference`, `ai_plays_five_that_is_also_a_double_three`.
 
 ---
 
@@ -347,3 +348,4 @@ Absent : **pas de parallélisme** (pas de `rayon`). La recherche tourne dans un 
 - **Comment l'IA voit-elle les captures ?** Dans l'arbre (captures jouées par `make_move`, hash mis à jour), dans le générateur (captures prioritaires, cassage de 5, 5ᵉ paire gagnante), dans l'heuristique (paires prises, paires capturables des deux côtés, 5 cassable = simple menace) et dans la quiescence.
 - **Pourquoi un 5 cassable n'est-il pas une victoire dans la recherche ?** Règle du sujet : l'adversaire peut le casser par une capture. La recherche continue d'un pli et ne génère que les captures qui cassent ; si aucune n'est jouée, le 5 gagne au pli suivant.
 - **Pourquoi le double-quatre est-il autorisé ?** Le sujet n'interdit que le double-trois.
+- **Un coup qui fait 5 et un double-trois est-il légal ?** Oui : la victoire prime (3.3). La règle vise les menaces imparables, pas un coup qui gagne déjà ; c'est aussi l'interprétation la plus courante.
