@@ -113,6 +113,60 @@ fn breakable_five_is_not_a_win() {
     assert!(v < SCORE_FIVE, "a capturable five is not a win yet: {v}");
 }
 
+/// Issue #49: White just completed a breakable five on row 9 (the pair
+/// (7, 9)-(7, 10) is flanked by Black at (7, 11)); Black has a closed four on
+/// row 15, completed at (7, 15).
+fn breakable_five_against_a_four() -> Board {
+    let mut b = Board::new();
+    place(
+        &mut b,
+        &[(5, 9), (6, 9), (7, 9), (8, 9), (7, 10)],
+        Cell::White,
+    );
+    place(&mut b, &[(7, 11)], Cell::Black);
+    place(&mut b, &[(2, 15)], Cell::White);
+    place(&mut b, &[(3, 15), (4, 15), (5, 15), (6, 15)], Cell::Black);
+    b.recompute_hash();
+    b.make_move(0, 18, Cell::Black);
+    b.make_move(9, 9, Cell::White);
+    b
+}
+
+#[test]
+fn own_four_does_not_win_against_a_five_to_break() {
+    let b = breakable_five_against_a_four();
+    assert_eq!(b.turn, Cell::Black);
+    // Black must break the five: completing its own five loses to it.
+    assert_eq!(evaluate_position(&b, Cell::Black), -UNSTOPPABLE);
+
+    let mut own_five = b.clone();
+    own_five.make_move(7, 15, Cell::Black);
+    assert_eq!(
+        crate::rules::check_victory_fast(&own_five),
+        crate::rules::Victory::Win(Cell::White)
+    );
+    // Both fives on the board, White to move: White's five is the older one.
+    assert_eq!(evaluate_position(&own_five, Cell::White), WIN_NEXT_MOVE);
+}
+
+#[test]
+fn fifth_pair_beats_an_unbreakable_five() {
+    // Issue #49 / #37: White has an unbreakable five, but Black has 4 pairs
+    // and takes a 5th one at (16, 3).
+    let mut b = Board::new();
+    place(
+        &mut b,
+        &[(5, 9), (6, 9), (7, 9), (8, 9), (9, 9)],
+        Cell::White,
+    );
+    place(&mut b, &[(14, 3), (15, 3)], Cell::White);
+    place(&mut b, &[(13, 3)], Cell::Black);
+    b.black_captures = 4;
+    assert_eq!(eval_with_turn(&b, Cell::Black, Cell::Black), WIN_NEXT_MOVE);
+    b.black_captures = 3;
+    assert_eq!(eval_with_turn(&b, Cell::Black, Cell::Black), -SCORE_FIVE);
+}
+
 #[test]
 fn fourth_pair_with_a_capture_available_depends_on_tempo() {
     let mut b = Board::new();

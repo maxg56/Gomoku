@@ -655,6 +655,32 @@ mod tests {
         assert_eq!(mv, reference_move);
     }
 
+    /// Issue #49: in quiescence, Black (to move, with a four) facing a
+    /// breakable white five must not count on completing its own five, which
+    /// loses to the older white one. Breaking the five only delays: White
+    /// refills the hole.
+    #[test]
+    fn quiescence_does_not_complete_a_five_against_a_pending_one() {
+        let mut b = Board::new();
+        for &(x, y) in &[(5, 9), (6, 9), (7, 9), (8, 9), (7, 10), (2, 15)] {
+            b.cells[y][x] = Cell::White;
+        }
+        for &(x, y) in &[(7, 11), (3, 15), (4, 15), (5, 15), (6, 15)] {
+            b.cells[y][x] = Cell::Black;
+        }
+        b.recompute_hash();
+        b.make_move(0, 18, Cell::Black);
+        b.make_move(9, 9, Cell::White);
+        heuristic::init_score_cache(&mut b);
+        heuristic::init_capturable_cache(&mut b);
+        heuristic::init_threat_cache(&mut b);
+
+        let mut ai = MinimaxAI::new(10, 600_000);
+        ai.reset_search();
+        let v = ai.quiescence_search(&mut b, -i32::MAX, i32::MAX, 3, true, Cell::Black);
+        assert!(v < 0, "Black is lost here, quiescence says {v}");
+    }
+
     /// Issue #12: a single instance used for both colours (hotseat
     /// suggestions) must give the same answer as a fresh instance.
     #[test]

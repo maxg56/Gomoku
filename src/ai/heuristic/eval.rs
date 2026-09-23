@@ -11,7 +11,8 @@
 //! |--------------------|-------------------------------------------------------|
 //! | `±SCORE_FIVE`      | unbreakable five on the board / 5 pairs captured       |
 //! | `+WIN_NEXT_MOVE`   | mover has a four, or can take its 5th pair now         |
-//! | `-UNSTOPPABLE`     | opponent has an open four or two fours                |
+//! | `-UNSTOPPABLE`     | opponent has an open four, two fours or a breakable   |
+//! |                    | five (which the mover must break before anything)     |
 //! | `±TEMPO_THREAT`    | mover's open three vs no forcing reply / opponent's    |
 //! |                    | four-three or double open three                        |
 //! | static terms       | threats that must be parried, captures, positional sum |
@@ -89,7 +90,7 @@ fn evaluate_for_mover(
     let s = cache_idx(mover);
     let o = 1 - s;
     let opponent = mover.opponent();
-    let (mut ts, mut to) = (threats[s], threats[o]);
+    let (ts, to) = (threats[s], threats[o]);
     let (ps, po) = (
         board.captures(mover) as usize,
         board.captures(opponent) as usize,
@@ -102,24 +103,33 @@ fn evaluate_for_mover(
         return SCORE_FIVE;
     }
     // Fives are rare (the search stops on them), so their capturability is
-    // checked on the fly instead of being cached. A five that can still be
-    // broken by a capture acts as an open four the opponent must answer.
+    // checked on the fly instead of being cached.
+    // The mover's five has already survived the opponent's move: it is
+    // checked first, an opponent five on the board is the more recent one.
+    if ts[FIVE] > 0 {
+        return if has_unbreakable_five(board, mover) {
+            SCORE_FIVE
+        } else {
+            WIN_NEXT_MOVE
+        };
+    }
+    // A 5th pair wins at once, even against an unbreakable five (#37).
+    if ps == 4 && capturable[o] > 0 {
+        return WIN_NEXT_MOVE;
+    }
     if to[FIVE] > 0 {
         if has_unbreakable_five(board, opponent) {
             return -SCORE_FIVE;
         }
-        to[FOUR_OPEN] += to[FIVE];
-    }
-    if ts[FIVE] > 0 {
-        if has_unbreakable_five(board, mover) {
-            return SCORE_FIVE;
-        }
-        ts[FOUR_OPEN] += ts[FIVE];
+        // Breakable five: the mover must break it now, its own fours come
+        // too late (a five of its own loses to the older one). Breaking it
+        // leaves a four the opponent refills: an open four in effect.
+        return -UNSTOPPABLE;
     }
 
-    // Mover wins next move: completes a five, or captures its 5th pair.
+    // Mover wins next move: completes a five.
     let s_fours = ts[FOUR_OPEN] + ts[FOUR];
-    if s_fours > 0 || (ps == 4 && capturable[o] > 0) {
+    if s_fours > 0 {
         return WIN_NEXT_MOVE;
     }
     // Opponent threatens two winning cells: one move cannot parry both.

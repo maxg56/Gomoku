@@ -157,9 +157,11 @@ Notations : `s` = joueur au trait, `o` = l'autre ; `ps`, `po` = paires déjà ca
 Tests décisifs, dans l'ordre :
 
 1. `po ≥ 5` → **−1 000 000** ; `ps ≥ 5` → **+1 000 000** (`SCORE_FIVE`).
-2. Un 5 **incassable** (5 pierres consécutives dont aucune n'est capturable, `has_unbreakable_five`) → **±1 000 000**. Un 5 **cassable** est traité comme un quatre ouvert : une menace que l'autre doit parer (en capturant).
-3. Le joueur au trait a un quatre (ouvert ou non), ou il a 4 paires et une paire adverse est capturable → **+500 000** (`WIN_NEXT_MOVE`) : il gagne au coup suivant.
-4. L'adversaire a un quatre ouvert, ou deux quatres → **−400 000** (`UNSTOPPABLE`) : un seul coup ne pare pas deux cases.
+2. Le joueur au trait a un 5 sur le plateau : l'adversaire vient de jouer sans le casser. Incassable → **+1 000 000**, cassable → **+500 000**. Ce test passe avant celui du 5 adverse, qui est forcément le plus récent : le plus ancien gagne, comme dans `check_victory_fast`, qui regarde `prev_move` en premier.
+3. Le joueur au trait a 4 paires et une paire adverse est capturable → **+500 000** (`WIN_NEXT_MOVE`) : la 5ᵉ paire gagne tout de suite, **même contre un 5 incassable** (règle de l'issue #37, issue #49).
+4. L'adversaire a un 5 : incassable (5 pierres consécutives dont aucune n'est capturable, `has_unbreakable_five`) → **−1 000 000** ; cassable → **−400 000** (`UNSTOPPABLE`). Le joueur au trait **doit** le casser tout de suite : ses propres quatres ne comptent pas (compléter son 5 perd contre le 5 adverse, plus ancien), et casser le 5 laisse un quatre troué que l'adversaire rebouche : c'est en pratique un quatre ouvert (issue #49).
+5. Le joueur au trait a un quatre (ouvert ou non) → **+500 000** (`WIN_NEXT_MOVE`) : il gagne au coup suivant.
+6. L'adversaire a un quatre ouvert, ou deux quatres → **−400 000** (`UNSTOPPABLE`) : un seul coup ne pare pas deux cases.
 
 Sinon, somme des termes statiques :
 
@@ -266,7 +268,7 @@ Pour chacune des 8 directions à partir de la pierre posée `P` : si les cases +
 2. Si l'avant-dernier coup (`prev_move`) avait fait un 5 et qu'il est toujours sur le plateau (`has_five_around`, qui gère aussi le cas où la pierre de `prev_move` a été capturée), son auteur gagne : l'adversaire a eu sa chance et ne l'a pas cassé.
 3. Si le dernier coup fait un 5 qui contient 5 pierres consécutives **non capturables**, il gagne tout de suite, sauf si l'adversaire a 4 paires et une paire à capturer ailleurs (`has_capturable_pair`, scan complet, mais seulement dans ce cas rare : le chemin courant ne change pas). Sinon (5 cassable, test conservateur, ou 5ᵉ paire possible) la recherche continue, et au nœud suivant le générateur ne propose **que** les captures qui cassent le 5 ou font la 5ᵉ paire (`find_five_breaking_moves`). Le null-move et le coup TT sont désactivés dans ce cas.
 
-L'heuristique reste cohérente : un 5 cassable vaut une menace (quatre ouvert), pas une victoire.
+L'heuristique reste cohérente : un 5 cassable adverse vaut une menace (quatre ouvert), pas une victoire, mais une menace à parer **avant** de jouer ses propres quatres ; et à 4 paires, une paire adverse capturable l'emporte sur un 5 incassable (2.4).
 
 ---
 
