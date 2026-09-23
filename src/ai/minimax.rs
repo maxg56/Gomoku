@@ -17,6 +17,15 @@ const NULL_MOVE_HASH_XOR: u64 = 0x9E3779B97F4A7C15;
 /// read back an entry written for the other colour (issue #12).
 const PERSPECTIVE_KEY_WHITE: (u64, u64) = (0xD1B54A32D192ED03, 0x8CB92BA72F3D8DD7);
 
+/// Bounds and best result of an interior node while its children are searched.
+struct NodeState {
+    alpha: i32,
+    beta: i32,
+    best: i32,
+    best_move: Option<(usize, usize)>,
+    searched: usize,
+}
+
 pub struct MinimaxAI {
     pub max_depth: i32,
     pub time_limit_ms: u64,
@@ -251,8 +260,8 @@ impl MinimaxAI {
         &mut self,
         board: &mut Board,
         depth: i32,
-        mut alpha: i32,
-        mut beta: i32,
+        alpha: i32,
+        beta: i32,
         is_maximizing: bool,
         ai_player: Cell,
         allow_null_move: bool,
@@ -294,7 +303,8 @@ impl MinimaxAI {
 
         // Null-move pruning: skip a turn to get a cheap lower/upper bound.
         // Not after a breakable five: passing would hide the forced capture.
-        if allow_null_move && depth > NULL_MOVE_R && !last_move_in_five(board) {
+        let five_to_break = last_move_in_five(board);
+        if allow_null_move && depth > NULL_MOVE_R && !five_to_break {
             let old_turn = board.turn;
             let old_hash = board.zobrist_hash;
             board.turn = current_player.opponent();
@@ -333,97 +343,70 @@ impl MinimaxAI {
             }
         }
 
-        let mut moves = get_priority_moves(board, current_player);
-        if moves.is_empty() {
-            return 0;
-        }
-
-        // Move ordering: TT move → killers → history sort.
-        let mut insert_pos = 0;
-        if let Some(tt_move) = self.tt.get_best_move(hash, hash2) {
-            if let Some(pos) = moves.iter().position(|&m| m == tt_move) {
-                moves.swap(0, pos);
-                insert_pos = 1;
-            }
-        }
         let d = depth as usize;
-        if d < MAX_KILLER_DEPTH {
-            for &killer in &self.killers[d] {
-                if let Some(kv) = killer {
-                    if let Some(rel) = moves[insert_pos..].iter().position(|&m| m == kv) {
-                        moves.swap(insert_pos, insert_pos + rel);
-                        insert_pos += 1;
+        let mut node = NodeState {
+            alpha,
+            beta,
+            best: if is_maximizing { i32::MIN } else { i32::MAX },
+            best_move: None,
+            searched: 0,
+        };
+
+        // Staged move generation (issue #10): the TT move is the best or
+        // cutting move an earlier search found at this very position, i.e. one
+        // of the moves `get_priority_moves` returns here, so it is searched
+        // before generating the others; a cutoff on it skips move generation.
+        // Not after a breakable five: the move list then depends on
+        // `last_move`, which the hash does not cover.
+        let tt_move = self
+            .tt
+            .get_best_move(hash, hash2)
+            .filter(|&(x, y)| board.cells[y][x] == Cell::Empty && !five_to_break);
+        let mut cut = false;
+        if let Some(mv) = tt_move {
+            cut = self.search_child(board, mv, depth, is_maximizing, ai_player, &mut node);
+        }
+
+        if !cut {
+            let mut moves = get_priority_moves(board, current_player);
+            if let Some(mv) = tt_move {
+                moves.retain(|&m| m != mv);
+            }
+            if moves.is_empty() && node.searched == 0 {
+                return 0;
+            }
+
+            // Move ordering: killers → history sort (the TT move went first).
+            let mut insert_pos = 0;
+            if d < MAX_KILLER_DEPTH {
+                for &killer in &self.killers[d] {
+                    if let Some(kv) = killer {
+                        if let Some(rel) = moves[insert_pos..].iter().position(|&m| m == kv) {
+                            moves.swap(insert_pos, insert_pos + rel);
+                            insert_pos += 1;
+                        }
                     }
+                }
+            }
+            let history = &self.history;
+            moves[insert_pos..].sort_unstable_by(|&(ax, ay), &(bx, by)| {
+                history[pidx][bx][by].cmp(&history[pidx][ax][ay])
+            });
+
+            for mv in moves {
+                if self.search_child(board, mv, depth, is_maximizing, ai_player, &mut node) {
+                    cut = true;
+                    break;
                 }
             }
         }
-        let history = &self.history;
-        moves[insert_pos..].sort_unstable_by(|&(ax, ay), &(bx, by)| {
-            history[pidx][bx][by].cmp(&history[pidx][ax][ay])
-        });
-
-        let mut best_move_found: Option<(usize, usize)> = None;
-
-        let value = if is_maximizing {
-            let mut best = i32::MIN;
-            for (i, &(x, y)) in moves.iter().enumerate() {
-                let undo = heuristic::make_move_with_caches(board, x, y, current_player);
-                let v = if i == 0 {
-                    self.minimax(board, depth - 1, alpha, beta, false, ai_player, true)
-                } else {
-                    let nw =
-                        self.minimax(board, depth - 1, alpha, alpha + 1, false, ai_player, true);
-                    if nw > alpha && nw < beta {
-                        self.minimax(board, depth - 1, alpha, beta, false, ai_player, true)
-                    } else {
-                        nw
-                    }
-                };
-                board.undo_move(&undo);
-
-                if v > best {
-                    best = v;
-                    best_move_found = Some((x, y));
-                }
-                if v > alpha {
-                    alpha = v;
-                }
-                if beta <= alpha {
-                    self.update_cutoff_heuristics(d, x, y, pidx, depth);
-                    break;
-                }
+        if cut {
+            if let Some((x, y)) = node.best_move {
+                self.update_cutoff_heuristics(d, x, y, pidx, depth);
             }
-            best
-        } else {
-            let mut best = i32::MAX;
-            for (i, &(x, y)) in moves.iter().enumerate() {
-                let undo = heuristic::make_move_with_caches(board, x, y, current_player);
-                let v = if i == 0 {
-                    self.minimax(board, depth - 1, alpha, beta, true, ai_player, true)
-                } else {
-                    let nw = self.minimax(board, depth - 1, beta - 1, beta, true, ai_player, true);
-                    if nw < beta && nw > alpha {
-                        self.minimax(board, depth - 1, alpha, beta, true, ai_player, true)
-                    } else {
-                        nw
-                    }
-                };
-                board.undo_move(&undo);
-
-                if v < best {
-                    best = v;
-                    best_move_found = Some((x, y));
-                }
-                if v < beta {
-                    beta = v;
-                }
-                if beta <= alpha {
-                    self.update_cutoff_heuristics(d, x, y, pidx, depth);
-                    break;
-                }
-            }
-            best
-        };
+        }
+        let value = node.best;
+        let best_move_found = node.best_move;
 
         // A timeout inside this subtree makes `value` meaningless: never store it.
         if self.aborted {
@@ -440,6 +423,73 @@ impl MinimaxAI {
         self.tt
             .store(hash, hash2, depth, value, node_type, best_move_found);
         value
+    }
+
+    /// Search one child of an interior node with PVS (full window for the
+    /// first child, null window + re-search for the others) and fold its value
+    /// into `node`. Returns true on a beta (or alpha) cutoff.
+    fn search_child(
+        &mut self,
+        board: &mut Board,
+        (x, y): (usize, usize),
+        depth: i32,
+        is_maximizing: bool,
+        ai_player: Cell,
+        node: &mut NodeState,
+    ) -> bool {
+        let current_player = if is_maximizing {
+            ai_player
+        } else {
+            ai_player.opponent()
+        };
+        let (alpha, beta) = (node.alpha, node.beta);
+        let child_max = !is_maximizing;
+        let undo = heuristic::make_move_with_caches(board, x, y, current_player);
+        let v = if node.searched == 0 {
+            self.minimax(board, depth - 1, alpha, beta, child_max, ai_player, true)
+        } else {
+            let (nw_alpha, nw_beta) = if is_maximizing {
+                (alpha, alpha + 1)
+            } else {
+                (beta - 1, beta)
+            };
+            let nw = self.minimax(
+                board,
+                depth - 1,
+                nw_alpha,
+                nw_beta,
+                child_max,
+                ai_player,
+                true,
+            );
+            if nw > alpha && nw < beta {
+                self.minimax(board, depth - 1, alpha, beta, child_max, ai_player, true)
+            } else {
+                nw
+            }
+        };
+        board.undo_move(&undo);
+        node.searched += 1;
+
+        if is_maximizing {
+            if v > node.best {
+                node.best = v;
+                node.best_move = Some((x, y));
+            }
+            node.alpha = node.alpha.max(v);
+        } else {
+            if v < node.best {
+                node.best = v;
+                node.best_move = Some((x, y));
+            }
+            node.beta = node.beta.min(v);
+        }
+        if node.beta <= node.alpha {
+            // The cutoff move is the one just searched.
+            node.best_move = Some((x, y));
+            return true;
+        }
+        false
     }
 
     fn quiescence_search(

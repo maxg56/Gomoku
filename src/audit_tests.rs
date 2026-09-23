@@ -252,12 +252,16 @@ fn audit_cache_exact_random_games_with_captures() {
     );
 }
 
-// 5. Depth reached in self-play
+// 5. Depth reached in self-play (issue #10): the subject requires depth >= 10
+// with an average below 500 ms per move. Timing-dependent, so it is run
+// manually on an idle machine (release build):
+// `cargo test --release audit_selfplay_depth -- --ignored --nocapture`
 #[test]
-#[ignore = "issue #10: slow benchmark, run manually"]
+#[ignore = "issue #10: timing benchmark, run manually in release on an idle machine"]
 fn audit_selfplay_depth() {
+    const TIME_LIMIT_MS: u64 = 450;
     let mut b = Board::new();
-    let mut ai = MinimaxAI::new(15, 450);
+    let mut ai = MinimaxAI::new(15, TIME_LIMIT_MS);
     let mut depths = vec![];
     let mut times = vec![];
     let mut nodes = vec![];
@@ -272,15 +276,21 @@ fn audit_selfplay_depth() {
         nodes.push(ai.last_nodes);
         b.make_move(x, y, b.turn);
     }
+    let avg_ms = times.iter().sum::<u128>() / times.len() as u128;
+    let max_ms = *times.iter().max().unwrap();
+    let min_depth = *depths.iter().min().unwrap();
     eprintln!("depths: {:?}", depths);
     eprintln!("times : {:?}", times);
     eprintln!(
-        "avg time {} ms, min depth {}, avg depth {:.1}, {} nodes/s",
-        times.iter().sum::<u128>() / times.len() as u128,
-        depths.iter().min().unwrap(),
+        "avg time {} ms, max time {} ms, min depth {}, avg depth {:.1}, {} nodes/s",
+        avg_ms,
+        max_ms,
+        min_depth,
         depths.iter().sum::<i32>() as f64 / depths.len() as f64,
         nodes.iter().sum::<u64>() * 1000 / times.iter().sum::<u128>().max(1) as u64
     );
+    assert!(min_depth >= 10, "min depth {min_depth} < 10: {depths:?}");
+    assert!(avg_ms < 500, "average {avg_ms} ms >= 500 ms");
 }
 
 #[test]
@@ -468,5 +478,73 @@ fn audit_double_three_off_by_one() {
     assert!(
         is_valid_move(&b, 9, 9, Cell::Black),
         "only one NEW free-three → must be legal"
+    );
+}
+
+/// CPU time (user + system) of the current thread, in ms (Linux only, else 0).
+fn thread_cpu_ms() -> u64 {
+    let Ok(stat) = std::fs::read_to_string("/proc/thread-self/stat") else {
+        return 0;
+    };
+    // Fields after the parenthesised command name; utime/stime are fields 14/15.
+    let rest = stat.rsplit(')').next().unwrap_or("");
+    let f: Vec<&str> = rest.split_whitespace().collect();
+    let ticks: u64 = f.get(11).and_then(|v| v.parse().ok()).unwrap_or(0)
+        + f.get(12).and_then(|v| v.parse().ok()).unwrap_or(0);
+    ticks * 10
+}
+
+/// Fixed-depth search speed on a few deterministic openings: independent of
+/// the time limit and of machine load (CPU time is reported too).
+#[test]
+#[ignore = "issue #10: slow benchmark, run manually"]
+fn bench_fixed_depth_nodes_per_second() {
+    let openings: [&[(usize, usize)]; 4] = [
+        &[(9, 9)],
+        &[(9, 9), (10, 10), (8, 10)],
+        &[(9, 9), (10, 10), (8, 10), (10, 8), (10, 9), (8, 8)],
+        &[
+            (9, 9),
+            (10, 10),
+            (8, 10),
+            (10, 8),
+            (10, 9),
+            (8, 8),
+            (7, 11),
+            (11, 7),
+            (6, 12),
+            (9, 11),
+        ],
+    ];
+    let depth: i32 = std::env::var("BENCH_DEPTH")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(7);
+    let (mut nodes, mut wall, mut cpu) = (0u64, 0u128, 0u64);
+    for moves in openings {
+        let mut b = Board::new();
+        for &(x, y) in moves {
+            b.make_move(x, y, b.turn);
+        }
+        let mut ai = MinimaxAI::new(depth, 600_000);
+        let (t, c) = (std::time::Instant::now(), thread_cpu_ms());
+        let mv = ai.get_best_move(&b);
+        let (dt, dc) = (t.elapsed().as_millis(), thread_cpu_ms() - c);
+        eprintln!(
+            "{} stones: move {:?} depth {} nodes {} wall {} ms cpu {} ms",
+            moves.len(),
+            mv,
+            ai.reached_depth,
+            ai.last_nodes,
+            dt,
+            dc
+        );
+        nodes += ai.last_nodes;
+        wall += dt;
+        cpu += dc;
+    }
+    eprintln!(
+        "TOTAL depth {depth}: nodes {nodes} wall {wall} ms cpu {cpu} ms => {} nodes/s (cpu)",
+        nodes * 1000 / cpu.max(1)
     );
 }

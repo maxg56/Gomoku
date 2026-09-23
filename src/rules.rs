@@ -101,6 +101,7 @@ fn check_victory_simple(board: &Board) -> Victory {
     Victory::None
 }
 
+#[cfg(test)]
 fn match_pattern<const N: usize>(
     board: &Board,
     x: i32,
@@ -124,6 +125,7 @@ fn match_pattern<const N: usize>(
     true
 }
 
+#[cfg(test)]
 fn is_free_three(board: &Board, x: i32, y: i32, dx: i32, dy: i32, player: Cell) -> bool {
     FREE_THREES
         .iter()
@@ -137,6 +139,7 @@ fn is_free_three(board: &Board, x: i32, y: i32, dx: i32, dy: i32, player: Cell) 
 /// (x,y) iff it starts between `len - 1` cells before it and (x,y) itself.
 /// Windows further back would detect patterns that already existed before the
 /// move instead of patterns created by it.
+#[cfg(test)]
 fn count_patterns_through(
     board: &Board,
     x: usize,
@@ -158,6 +161,8 @@ fn count_patterns_through(
 }
 
 /// `board` must already contain the stone played at (x,y).
+/// Pattern-matching oracle for `creates_double_three` (tests only).
+#[cfg(test)]
 pub fn is_double_three_move(board: &Board, x: usize, y: usize, player: Cell) -> bool {
     count_patterns_through(
         board,
@@ -171,7 +176,77 @@ pub fn is_double_three_move(board: &Board, x: usize, y: usize, player: Cell) -> 
 
 /// Check if a move is valid (not a double-three, unless it captures).
 /// Double-fours (and four-threes) are legal: the subject only forbids double-threes.
+///
+/// Allocation- and clone-free: the stone is placed virtually. Equivalent to
+/// cloning the board, placing the stone and running `is_double_three_move`
+/// (see `is_valid_move_reference`, checked by tests on random positions).
 pub fn is_valid_move(board: &Board, x: usize, y: usize, player: Cell) -> bool {
+    if x >= BOARD_SIZE || y >= BOARD_SIZE {
+        return false;
+    }
+    if board.cells[y][x] != Cell::Empty {
+        return false;
+    }
+    // Captures exempt from forbidden-move rules. `capture_mask` does not read
+    // (x,y), so the virtual stone does not matter.
+    if board.capture_mask(x, y, player) != 0 {
+        return true;
+    }
+    !creates_double_three(board, x, y, player)
+}
+
+/// Cell codes for the virtual line used by `creates_double_three`.
+const V_EMPTY: u8 = 0;
+const V_PLAYER: u8 = 1;
+/// Opponent stone or off-board: never matches a free-three pattern cell.
+const V_BLOCK: u8 = 2;
+
+/// Whether playing `player` at the empty cell (x,y) creates two free-threes,
+/// i.e. `is_double_three_move` on the board with the stone placed, without
+/// modifying or cloning the board.
+fn creates_double_three(board: &Board, x: usize, y: usize, player: Cell) -> bool {
+    const LEN: i32 = FREE_THREES[0].len() as i32; // 6
+    const SPAN: i32 = LEN - 1; // windows containing (x,y) start 0..=5 cells before it
+    let (xi, yi) = (x as i32, y as i32);
+    let mut found = 0;
+    for &(dx, dy) in &DIRECTIONS {
+        // line[i] = cell at offset i - SPAN from (x,y), offsets -5..=5.
+        let mut line = [V_BLOCK; (2 * SPAN + 1) as usize];
+        for (i, slot) in line.iter_mut().enumerate() {
+            let off = i as i32 - SPAN;
+            let (nx, ny) = (xi + off * dx, yi + off * dy);
+            if off == 0 {
+                *slot = V_PLAYER;
+            } else if Board::in_bounds(nx, ny) {
+                let c = board.cells[ny as usize][nx as usize];
+                *slot = if c == player {
+                    V_PLAYER
+                } else if c == Cell::Empty {
+                    V_EMPTY
+                } else {
+                    V_BLOCK
+                };
+            }
+        }
+        let hit = (0..=SPAN as usize).any(|start| {
+            let window = &line[start..start + LEN as usize];
+            FREE_THREES
+                .iter()
+                .any(|p| p.iter().zip(window).all(|(&a, &b)| a == b))
+        });
+        if hit {
+            found += 1;
+            if found > 1 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Original clone-based implementation of `is_valid_move`, kept as a test oracle.
+#[cfg(test)]
+pub fn is_valid_move_reference(board: &Board, x: usize, y: usize, player: Cell) -> bool {
     if x >= BOARD_SIZE || y >= BOARD_SIZE {
         return false;
     }

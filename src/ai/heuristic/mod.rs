@@ -8,4 +8,9 @@ pub use cache::{
     count_threats, init_capturable_cache, init_score_cache, init_threat_cache,
     make_move_with_caches,
 };
-pub use eval::{evaluate_position, quick_move_score};
+#[cfg(test)]
+pub use eval::quick_move_score;
+pub use eval::{
+    capture_move_value, evaluate_position, SCORE_FOUR_CLOSED, SCORE_FOUR_OPEN, SCORE_THREE_CLOSED,
+    SCORE_THREE_OPEN, SCORE_TWO_CLOSED, SCORE_TWO_OPEN,
+};

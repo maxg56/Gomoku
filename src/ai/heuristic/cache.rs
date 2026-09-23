@@ -120,6 +120,30 @@ pub fn init_capturable_cache(board: &mut Board) {
     board.capturable_cache_valid = true;
 }
 
+/// Capturable stones (per colour) among (cx, cy) and the cells at distance 1
+/// and 2 from it on the 4 lines. `is_capturable(s)` only reads the cells at
+/// distance 1 and 2 from `s` on the lines through `s`, so when only (cx, cy)
+/// changes, every stone whose capturability can change is in this star.
+fn capturable_star(board: &Board, cx: i32, cy: i32) -> [i32; 2] {
+    let mut counts = [0i32; 2];
+    let mut visit = |x: i32, y: i32| {
+        if !Board::in_bounds(x, y) {
+            return;
+        }
+        let (ux, uy) = (x as usize, y as usize);
+        let cell = board.cells[uy][ux];
+        if cell != Cell::Empty && board.is_capturable(ux, uy) {
+            counts[cache_idx(cell)] += 1;
+        }
+    };
+    visit(cx, cy);
+    for &(dx, dy) in &SIGNED_DIRECTIONS {
+        visit(cx + dx, cy + dy);
+        visit(cx + 2 * dx, cy + 2 * dy);
+    }
+    counts
+}
+
 fn update_capturable_cache(board: &mut Board, lx: i32, ly: i32, old_local: [i32; 2]) {
     let new_local = capturable_in_area(board, lx, ly);
     board.capturable_cache[0] += new_local[0] - old_local[0];
@@ -134,6 +158,9 @@ fn update_capturable_cache(board: &mut Board, lx: i32, ly: i32, old_local: [i32;
 /// caches from the snapshot stored in the returned `MoveUndo`.
 pub fn make_move_with_caches(board: &mut Board, x: usize, y: usize, player: Cell) -> MoveUndo {
     let (xi, yi) = (x as i32, y as i32);
+    if board.capture_mask(x, y, player) == 0 {
+        return make_quiet_move_with_caches(board, x, y, player);
+    }
     let captured = board.find_captures(x, y, player);
     let mut changed = Vec::with_capacity(captured.len() + 1);
     changed.push((xi, yi));
@@ -157,5 +184,33 @@ pub fn make_move_with_caches(board: &mut Board, x: usize, y: usize, player: Cell
     }
     board.threat_cache_valid = true;
     update_capturable_cache(board, xi, yi, old_cap);
+    undo
+}
+
+/// Non-capturing move (the common case in the search, issue #10): only the
+/// played cell changes, so the 4 lines through it and the capturability star
+/// around it are the whole update. Allocation-free.
+fn make_quiet_move_with_caches(board: &mut Board, x: usize, y: usize, player: Cell) -> MoveUndo {
+    let (xi, yi) = (x as i32, y as i32);
+    let lines: [(i32, i32, usize); 4] = std::array::from_fn(|d| {
+        let (sx, sy) = line_start(xi, yi, d);
+        (sx, sy, d)
+    });
+    let old = lines_eval(board, &lines);
+    let old_cap = capturable_star(board, xi, yi);
+
+    let undo = board.make_move(x, y, player);
+
+    let new = lines_eval(board, &lines);
+    let new_cap = capturable_star(board, xi, yi);
+    for p in 0..2 {
+        board.score_cache[p] += new.score[p] - old.score[p];
+        for k in 0..new.threats[p].len() {
+            board.threat_cache[p][k] += new.threats[p][k] - old.threats[p][k];
+        }
+        board.capturable_cache[p] += new_cap[p] - old_cap[p];
+    }
+    board.threat_cache_valid = true;
+    board.capturable_cache_valid = true;
     undo
 }

@@ -115,13 +115,118 @@ fn capture_keys(idx: usize, pairs: u8) -> (u64, u64) {
     (keys[0][idx][n], keys[1][idx][n])
 }
 
-/// Data needed to undo a move
+/// The 8 signed directions, in the order used by capture bitmasks:
+/// bit `2 * d` is `DIRECTIONS[d]`, bit `2 * d + 1` is its opposite.
+pub const SIGNED_DIRECTIONS: [(i32, i32); 8] = [
+    (1, 0),
+    (-1, 0),
+    (0, 1),
+    (0, -1),
+    (1, 1),
+    (-1, -1),
+    (1, -1),
+    (-1, 1),
+];
+
+/// Stones removed by one move: at most 2 per signed direction (16).
+/// Fixed-size so that `make_move` never allocates. All captured stones have
+/// the colour of the opponent of the player who moved.
+#[derive(Clone, Copy)]
+pub struct Captured {
+    cells: [(u8, u8); 16],
+    len: u8,
+}
+
+impl Captured {
+    const EMPTY: Captured = Captured {
+        cells: [(0, 0); 16],
+        len: 0,
+    };
+
+    #[inline]
+    fn push(&mut self, x: usize, y: usize) {
+        self.cells[self.len as usize] = (x as u8, y as u8);
+        self.len += 1;
+    }
+
+    /// Number of captured stones (twice the number of pairs).
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Captured stone coordinates `(x, y)`.
+    #[inline]
+    pub fn iter(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.cells[..self.len as usize]
+            .iter()
+            .map(|&(x, y)| (x as usize, y as usize))
+    }
+}
+
+/// Fixed-capacity list of board cells (never allocates; at most 361 entries).
 #[derive(Clone)]
+pub struct MoveList {
+    moves: [(u8, u8); BOARD_SIZE * BOARD_SIZE],
+    len: usize,
+}
+
+impl MoveList {
+    pub fn new() -> Self {
+        MoveList {
+            moves: [(0, 0); BOARD_SIZE * BOARD_SIZE],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    pub fn push(&mut self, x: usize, y: usize) {
+        self.moves[self.len] = (x as u8, y as u8);
+        self.len += 1;
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    pub fn get(&self, i: usize) -> (usize, usize) {
+        let (x, y) = self.moves[i];
+        (x as usize, y as usize)
+    }
+
+    #[inline]
+    pub fn iter(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.moves[..self.len]
+            .iter()
+            .map(|&(x, y)| (x as usize, y as usize))
+    }
+}
+
+impl Default for MoveList {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Data needed to undo a move
+#[derive(Clone, Copy)]
 pub struct MoveUndo {
     pub x: usize,
     pub y: usize,
     pub player: Cell,
-    pub captured: Vec<(usize, usize, Cell)>, // (x, y, original_cell)
+    pub captured: Captured,
     pub old_black_captures: u8,
     pub old_white_captures: u8,
     pub old_hash: u64,
@@ -215,6 +320,7 @@ impl Board {
         x >= 0 && x < BOARD_SIZE as i32 && y >= 0 && y < BOARD_SIZE as i32
     }
 
+    #[cfg(test)]
     pub fn get(&self, x: i32, y: i32) -> Cell {
         if Self::in_bounds(x, y) {
             self.cells[y as usize][x as usize]
@@ -233,37 +339,41 @@ impl Board {
     /// Find all captures when placing `player` at (x,y)
     /// Returns list of (cx, cy) positions that get captured
     pub fn find_captures(&self, x: usize, y: usize, player: Cell) -> Vec<(usize, usize)> {
-        let opponent = player.opponent();
+        let mask = self.capture_mask(x, y, player);
         let mut captures = Vec::new();
-        let xi = x as i32;
-        let yi = y as i32;
-
-        for &(dx, dy) in &DIRECTIONS {
-            for &sign in &[1i32, -1] {
-                let ddx = dx * sign;
-                let ddy = dy * sign;
-                let x1 = xi + ddx;
-                let y1 = yi + ddy;
-                let x2 = xi + 2 * ddx;
-                let y2 = yi + 2 * ddy;
-                let x3 = xi + 3 * ddx;
-                let y3 = yi + 3 * ddy;
-
-                if !Self::in_bounds(x1, y1) || !Self::in_bounds(x2, y2) || !Self::in_bounds(x3, y3)
-                {
-                    continue;
-                }
-
-                if self.cells[y1 as usize][x1 as usize] == opponent
-                    && self.cells[y2 as usize][x2 as usize] == opponent
-                    && self.cells[y3 as usize][x3 as usize] == player
-                {
-                    captures.push((x1 as usize, y1 as usize));
-                    captures.push((x2 as usize, y2 as usize));
+        for (bit, &(dx, dy)) in SIGNED_DIRECTIONS.iter().enumerate() {
+            if mask & (1 << bit) != 0 {
+                for k in 1..=2 {
+                    captures.push(((x as i32 + k * dx) as usize, (y as i32 + k * dy) as usize));
                 }
             }
         }
         captures
+    }
+
+    /// Bitmask of the signed directions (see `SIGNED_DIRECTIONS`) in which
+    /// placing `player` at (x,y) captures a pair. Only reads the cells at
+    /// distance 1..=3 from (x,y), never (x,y) itself, so it gives the same
+    /// answer whether or not the stone is already on the board.
+    #[inline]
+    pub fn capture_mask(&self, x: usize, y: usize, player: Cell) -> u8 {
+        let opponent = player.opponent();
+        let xi = x as i32;
+        let yi = y as i32;
+        let mut mask = 0u8;
+        for (bit, &(dx, dy)) in SIGNED_DIRECTIONS.iter().enumerate() {
+            let (x3, y3) = (xi + 3 * dx, yi + 3 * dy);
+            if !Self::in_bounds(x3, y3) {
+                continue;
+            }
+            if self.cells[(yi + dy) as usize][(xi + dx) as usize] == opponent
+                && self.cells[(yi + 2 * dy) as usize][(xi + 2 * dx) as usize] == opponent
+                && self.cells[y3 as usize][x3 as usize] == player
+            {
+                mask |= 1 << bit;
+            }
+        }
+        mask
     }
 
     /// Place a stone and perform captures. Returns undo data.
@@ -274,7 +384,7 @@ impl Board {
             x,
             y,
             player,
-            captured: Vec::new(),
+            captured: Captured::EMPTY,
             old_black_captures: self.black_captures,
             old_white_captures: self.white_captures,
             old_hash: self.zobrist_hash,
@@ -295,14 +405,23 @@ impl Board {
         self.zobrist_hash2 ^= table2[x][y][player.index()];
 
         // Find and apply captures
-        let captured_positions = self.find_captures(x, y, player);
+        let mask = self.capture_mask(x, y, player);
         let mut undo = undo;
-        for &(cx, cy) in &captured_positions {
-            let captured_cell = self.cells[cy][cx];
-            undo.captured.push((cx, cy, captured_cell));
-            self.zobrist_hash ^= table[cx][cy][captured_cell.index()];
-            self.zobrist_hash2 ^= table2[cx][cy][captured_cell.index()];
-            self.cells[cy][cx] = Cell::Empty;
+        if mask != 0 {
+            let opp = player.opponent().index();
+            for (bit, &(dx, dy)) in SIGNED_DIRECTIONS.iter().enumerate() {
+                if mask & (1 << bit) == 0 {
+                    continue;
+                }
+                for k in 1..=2 {
+                    let cx = (x as i32 + k * dx) as usize;
+                    let cy = (y as i32 + k * dy) as usize;
+                    undo.captured.push(cx, cy);
+                    self.zobrist_hash ^= table[cx][cy][opp];
+                    self.zobrist_hash2 ^= table2[cx][cy][opp];
+                    self.cells[cy][cx] = Cell::Empty;
+                }
+            }
         }
 
         // Capturable and threat caches are stale until the heuristic update helpers are called.
@@ -310,7 +429,7 @@ impl Board {
         self.threat_cache_valid = false;
 
         // Update capture counts
-        let pairs = (captured_positions.len() / 2) as u8;
+        let pairs = mask.count_ones() as u8;
         if pairs > 0 {
             let (idx, count) = match player {
                 Cell::Black => (0, &mut self.black_captures),
@@ -334,8 +453,9 @@ impl Board {
     /// Undo a move
     pub fn undo_move(&mut self, undo: &MoveUndo) {
         // Restore captured stones
-        for &(cx, cy, cell) in &undo.captured {
-            self.cells[cy][cx] = cell;
+        let opponent = undo.player.opponent();
+        for (cx, cy) in undo.captured.iter() {
+            self.cells[cy][cx] = opponent;
         }
 
         // Remove placed stone
@@ -359,6 +479,7 @@ impl Board {
     }
 
     /// Count consecutive stones of `player` starting at (x,y) in direction (dx,dy)
+    #[cfg(test)]
     pub fn count_consecutive(&self, x: i32, y: i32, dx: i32, dy: i32, player: Cell) -> i32 {
         let mut count = 0;
         for i in 0..WIN_LINE as i32 {
@@ -378,6 +499,7 @@ impl Board {
 
     /// Count consecutive stones of `player` through `(x, y)` in both signs of `(dx, dy)`.
     /// `(x, y)` itself must hold a `player` stone.
+    #[cfg(test)]
     pub fn count_line_through(&self, x: i32, y: i32, dx: i32, dy: i32, player: Cell) -> i32 {
         self.count_consecutive(x, y, dx, dy, player)
             + self.count_consecutive(x, y, -dx, -dy, player)
@@ -388,6 +510,7 @@ impl Board {
     /// returns the number of `player` stones in it (0 if every window is blocked).
     /// Unlike `count_consecutive`, this is bidirectional and sees broken shapes such as
     /// `XX_XX` (4) or `X_XX` (3), i.e. real "fours" and "threes" in Gomoku terms.
+    #[cfg(test)]
     pub fn best_window_count(&self, x: i32, y: i32, dx: i32, dy: i32, player: Cell) -> i32 {
         const SPAN: i32 = WIN_LINE as i32 - 1;
         // -1 = blocked (opponent or off-board), 0 = empty, 1 = player
@@ -421,34 +544,46 @@ impl Board {
     }
 
     /// Find empty cells within `radius` of any occupied cell
+    #[cfg(test)]
     pub fn find_nearby_moves(&self, radius: i32) -> Vec<(usize, usize)> {
-        let mut seen = [[false; BOARD_SIZE]; BOARD_SIZE];
-        let mut candidates = Vec::new();
+        self.nearby_moves(radius).iter().collect()
+    }
+
+    /// Allocation-free `find_nearby_moves`: same cells, same order (stones in
+    /// row-major order, then their neighbourhood row by row). Returns the
+    /// centre when the board is empty.
+    pub fn nearby_moves(&self, radius: i32) -> MoveList {
+        let mut seen = [0u32; BOARD_SIZE];
+        let mut list = MoveList::new();
 
         for y in 0..BOARD_SIZE {
             for x in 0..BOARD_SIZE {
-                if self.cells[y][x] != Cell::Empty {
-                    for dy in -radius..=radius {
-                        for dx in -radius..=radius {
-                            let nx = x as i32 + dx;
-                            let ny = y as i32 + dy;
-                            if Self::in_bounds(nx, ny) {
-                                let (ux, uy) = (nx as usize, ny as usize);
-                                if self.cells[uy][ux] == Cell::Empty && !seen[uy][ux] {
-                                    seen[uy][ux] = true;
-                                    candidates.push((ux, uy));
-                                }
-                            }
+                if self.cells[y][x] == Cell::Empty {
+                    continue;
+                }
+                let (x0, x1) = (
+                    (x as i32 - radius).max(0) as usize,
+                    (x as i32 + radius).min(BOARD_SIZE as i32 - 1) as usize,
+                );
+                let (y0, y1) = (
+                    (y as i32 - radius).max(0) as usize,
+                    (y as i32 + radius).min(BOARD_SIZE as i32 - 1) as usize,
+                );
+                for (uy, seen_row) in seen.iter_mut().enumerate().take(y1 + 1).skip(y0) {
+                    for ux in x0..=x1 {
+                        if self.cells[uy][ux] == Cell::Empty && *seen_row & (1 << ux) == 0 {
+                            *seen_row |= 1 << ux;
+                            list.push(ux, uy);
                         }
                     }
                 }
             }
         }
 
-        if candidates.is_empty() {
-            candidates.push((BOARD_SIZE / 2, BOARD_SIZE / 2));
+        if list.is_empty() {
+            list.push(BOARD_SIZE / 2, BOARD_SIZE / 2);
         }
-        candidates
+        list
     }
 
     /// Get the number of captures (pairs) for a player
@@ -470,28 +605,20 @@ impl Board {
         let xi = x as i32;
         let yi = y as i32;
 
-        for &(dx, dy) in &DIRECTIONS {
-            for &sign in &[1i32, -1] {
-                let ddx = dx * sign;
-                let ddy = dy * sign;
-
-                // Need 3 cells ahead and 1 behind
-                if !Self::check_bounds(xi, yi, ddx, ddy, 3)
-                    || !Self::check_bounds(xi, yi, -ddx, -ddy, 2)
+        for &(ddx, ddy) in &SIGNED_DIRECTIONS {
+            // Need 2 cells ahead and 1 behind on the board.
+            let (ax, ay) = (xi + 2 * ddx, yi + 2 * ddy);
+            let (bx, by) = (xi - ddx, yi - ddy);
+            if !Self::in_bounds(ax, ay) || !Self::in_bounds(bx, by) {
+                continue;
+            }
+            if self.cells[(yi + ddy) as usize][(xi + ddx) as usize] == color {
+                let behind = self.cells[by as usize][bx as usize];
+                let ahead2 = self.cells[ay as usize][ax as usize];
+                if (behind == opp && ahead2 == Cell::Empty)
+                    || (behind == Cell::Empty && ahead2 == opp)
                 {
-                    continue;
-                }
-
-                let next = self.get(xi + ddx, yi + ddy);
-                if next == color {
-                    let behind = self.get(xi - ddx, yi - ddy);
-                    let ahead2 = self.get(xi + 2 * ddx, yi + 2 * ddy);
-
-                    if (behind == opp && ahead2 == Cell::Empty)
-                        || (behind == Cell::Empty && ahead2 == opp)
-                    {
-                        return true;
-                    }
+                    return true;
                 }
             }
         }
@@ -502,6 +629,64 @@ impl Board {
 #[cfg(test)]
 mod hash_tests {
     use super::*;
+
+    /// Original `is_capturable` (bounds-checked `get`), as an oracle.
+    fn is_capturable_reference(b: &Board, x: usize, y: usize) -> bool {
+        let color = b.cells[y][x];
+        if color == Cell::Empty {
+            return false;
+        }
+        let opp = color.opponent();
+        let (xi, yi) = (x as i32, y as i32);
+        for &(dx, dy) in &DIRECTIONS {
+            for &sign in &[1i32, -1] {
+                let (ddx, ddy) = (dx * sign, dy * sign);
+                if !Board::check_bounds(xi, yi, ddx, ddy, 3)
+                    || !Board::check_bounds(xi, yi, -ddx, -ddy, 2)
+                {
+                    continue;
+                }
+                if b.get(xi + ddx, yi + ddy) == color {
+                    let behind = b.get(xi - ddx, yi - ddy);
+                    let ahead2 = b.get(xi + 2 * ddx, yi + 2 * ddy);
+                    if (behind == opp && ahead2 == Cell::Empty)
+                        || (behind == Cell::Empty && ahead2 == opp)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn is_capturable_matches_reference() {
+        use rand::rngs::StdRng;
+        use rand::SeedableRng;
+        let mut rng = StdRng::seed_from_u64(11);
+        let mut hits = 0;
+        for _ in 0..200 {
+            let mut b = Board::new();
+            for row in b.cells.iter_mut() {
+                for c in row.iter_mut() {
+                    *c = match rng.gen_range(0..3) {
+                        0 => Cell::Empty,
+                        1 => Cell::Black,
+                        _ => Cell::White,
+                    };
+                }
+            }
+            for y in 0..BOARD_SIZE {
+                for x in 0..BOARD_SIZE {
+                    let r = is_capturable_reference(&b, x, y);
+                    assert_eq!(b.is_capturable(x, y), r, "({x},{y})");
+                    hits += usize::from(r);
+                }
+            }
+        }
+        assert!(hits > 1000);
+    }
 
     /// Black at (5,9), White at (6,9),(7,9): Black playing (8,9) captures the pair.
     fn capture_setup() -> Board {

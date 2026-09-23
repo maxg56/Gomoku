@@ -1,71 +1,230 @@
+//! Move generation for the search.
+//!
+//! Every function here returns exactly what the original generator returned
+//! (same moves, same order — see `move_gen_reference` and its equivalence
+//! tests), but a node now scans its neighbourhood **once** (issue #10):
+//! line bitmasks (`lines::LineMasks`) are built from the board, then for each
+//! nearby cell a `Probe` computes, for both colours and without touching the
+//! board, what `make_move` + line/window reads used to compute. The winning /
+//! blocking / threat / candidate lists are derived from the probes, and the
+//! legality test (double-three, from the same masks) only runs on the cells
+//! that can actually be returned.
+
 use super::heuristic;
+use super::lines::{self, Around, LineMasks};
 use crate::board::*;
-use crate::rules::{has_five_around, is_valid_move, last_move_in_five};
+use crate::rules::{has_five_around, last_move_in_five};
 
 const MAX_CANDIDATES: usize = 10;
 /// Number of own 3-threats kept at a node (ranked by tactical score, not scan order).
 const MAX_THREE_THREATS: usize = 5;
+const NEARBY_RADIUS: usize = 2;
+const MAX_CELLS: usize = BOARD_SIZE * BOARD_SIZE;
 
-/// Generate candidate moves sorted by tactical score.
-pub fn get_candidate_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)> {
-    let candidates = board.find_nearby_moves(2);
-    if candidates.is_empty() {
-        return vec![(BOARD_SIZE / 2, BOARD_SIZE / 2)];
-    }
-
-    let valid: Vec<(usize, usize)> = candidates
-        .into_iter()
-        .filter(|&(x, y)| is_valid_move(board, x, y, player))
-        .collect();
-
-    if valid.is_empty() {
-        return vec![];
-    }
-
-    let mut scored: Vec<((usize, usize), i32)> = valid
-        .into_iter()
-        .map(|(x, y)| {
-            let score = score_move_tactically(board, x, y, player);
-            ((x, y), score)
-        })
-        .collect();
-
-    scored.sort_by_key(|&(_, score)| std::cmp::Reverse(score));
-    scored
-        .into_iter()
-        .take(MAX_CANDIDATES)
-        .map(|(pos, _)| pos)
-        .collect()
+/// What playing a colour at an empty cell would produce, as if `make_move`
+/// had been applied (captures included).
+#[derive(Clone, Copy, Default)]
+struct Probe {
+    /// Longest consecutive run through the cell (`max_line_through`), ≥ 5 = five.
+    /// Unless the probe is exact, a run shorter than 5 may read as 1.
+    line: u8,
+    /// Best unblocked 5-window through the cell, per direction (`best_window_count`).
+    /// Unless the probe is exact, a count below 3 may read as 0.
+    windows: [u8; 4],
+    /// Pairs captured by the move.
+    pairs: u8,
 }
 
-/// Score a move tactically using make/undo on the shared mutable board.
-fn score_move_tactically(board: &mut Board, x: usize, y: usize, player: Cell) -> i32 {
-    let xi = x as i32;
-    let yi = y as i32;
-    let quick = heuristic::quick_move_score(board, x, y, player) / 10;
+impl Probe {
+    #[inline]
+    fn max_window(&self) -> i32 {
+        self.windows.iter().copied().max().unwrap_or(0) as i32
+    }
 
-    let undo = board.make_move(x, y, player);
-    let mut score = quick;
+    /// `max_line_through >= 5 || captures(player) >= 5` after the move.
+    #[inline]
+    fn is_win(&self, board: &Board, player: Cell) -> bool {
+        self.line as usize >= WIN_LINE || board.captures(player) as u32 + self.pairs as u32 >= 5
+    }
+}
 
-    // Immediate win by alignment
-    if max_line_through(board, xi, yi, player) >= 5 || board.captures(player) >= 5 {
+/// Compute the `Probe` of `player` at the empty cell (x, y).
+///
+/// Captured stones lie on the line of the capture direction at distance 1 and
+/// 2, so they only change the line of that direction, where they are read as
+/// empty. The player's own runs never include opponent cells, so captures do
+/// not change `line`.
+#[inline]
+fn probe(around: &[Around; 4], exact: bool) -> Probe {
+    let mut p = Probe::default();
+    for (d, a) in around.iter().enumerate() {
+        let cap = lines::captures(a);
+        p.pairs += cap.0 as u8 + cap.1 as u8;
+        let (line, window) = lines::line_after_move(a, cap, exact);
+        p.line = p.line.max(line as u8);
+        p.windows[d] = window as u8;
+    }
+    p
+}
+
+/// `rules::is_valid_move` for an empty cell, from the masks: a capturing move
+/// is always legal, otherwise it must not create two free-threes.
+#[inline]
+fn is_valid(lm: &LineMasks, x: usize, y: usize, player: Cell, p: &Probe) -> bool {
+    if p.pairs > 0 {
+        return true;
+    }
+    let mut threes = 0;
+    for d in 0..DIRECTIONS.len() {
+        if lines::free_three_through(&lm.around(x, y, d, player)) {
+            threes += 1;
+            if threes > 1 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+#[inline]
+fn around_all(lm: &LineMasks, x: usize, y: usize, player: Cell) -> [Around; 4] {
+    [0, 1, 2, 3].map(|d| lm.around(x, y, d, player))
+}
+
+#[inline]
+fn swap_all(around: &[Around; 4]) -> [Around; 4] {
+    around.map(Around::swap)
+}
+
+/// `heuristic::quick_move_score` of `player` (the owner of `around`), from the masks.
+#[inline]
+fn quick_move_score(board: &Board, around: &[Around; 4], x: usize, y: usize, player: Cell) -> i32 {
+    let (mut attack, mut defense) = (0, 0);
+    let (mut own_pairs, mut opp_pairs) = (0, 0);
+    for a in around {
+        let other = a.swap();
+        attack += lines::directional_term(a);
+        defense += lines::directional_term(&other);
+        let (p, n) = lines::captures(a);
+        own_pairs += p as i32 + n as i32;
+        let (p, n) = lines::captures(&other);
+        opp_pairs += p as i32 + n as i32;
+    }
+    let captures = heuristic::capture_move_value(own_pairs, board.captures(player));
+    let capture_block = heuristic::capture_move_value(opp_pairs, board.captures(player.opponent()));
+    let center = BOARD_SIZE as i32 / 2;
+    let distance = (x as i32 - center).abs() + (y as i32 - center).abs();
+    attack + defense * 9 / 10 + captures + capture_block * 9 / 10 + (20 - distance) * 10
+}
+
+/// `score_move_tactically` of the original generator, from a probe.
+#[inline]
+fn tactical_score(quick: i32, board: &Board, player: Cell, p: &Probe) -> i32 {
+    let mut score = quick / 10;
+    if p.is_win(board, player) {
         score += 1_000_000;
     }
-
-    let captured_count = undo.captured.len();
-    if captured_count > 0 {
-        score += captured_count as i32 * 5_000;
-    }
-    for &(dx, dy) in &DIRECTIONS {
-        match board.best_window_count(xi, yi, dx, dy, player) {
+    score += 2 * p.pairs as i32 * 5_000;
+    for &w in &p.windows {
+        match w {
             4 => score += 50_000,
             3 => score += 2_000,
             _ => {}
         }
     }
-
-    board.undo_move(&undo);
     score
+}
+
+/// Probes of every nearby cell, for the player to move and (optionally) the opponent.
+struct NodeScan {
+    lm: LineMasks,
+    player: Cell,
+    cells: MoveList,
+    own: [Probe; MAX_CELLS],
+    opp: [Probe; MAX_CELLS],
+    /// `quick_move_score` of the player to move.
+    quick: [i32; MAX_CELLS],
+}
+
+impl NodeScan {
+    fn new(board: &Board, player: Cell, with_opponent: bool) -> Self {
+        let lm = LineMasks::new(board);
+        let cells = lm.nearby_moves(NEARBY_RADIUS);
+        let mut own = [Probe::default(); MAX_CELLS];
+        let mut opp = [Probe::default(); MAX_CELLS];
+        let mut quick = [0; MAX_CELLS];
+        for (i, (x, y)) in cells.iter().enumerate() {
+            let around = around_all(&lm, x, y, player);
+            own[i] = probe(&around, false);
+            if with_opponent {
+                opp[i] = probe(&swap_all(&around), false);
+            }
+            quick[i] = quick_move_score(board, &around, x, y, player);
+        }
+        NodeScan {
+            lm,
+            player,
+            cells,
+            own,
+            opp,
+            quick,
+        }
+    }
+
+    #[inline]
+    fn probe_of(&self, i: usize, player: Cell) -> &Probe {
+        if player == self.player {
+            &self.own[i]
+        } else {
+            &self.opp[i]
+        }
+    }
+
+    #[inline]
+    fn valid(&self, i: usize, player: Cell) -> bool {
+        let (x, y) = self.cells.get(i);
+        is_valid(&self.lm, x, y, player, self.probe_of(i, player))
+    }
+
+    /// Cells whose probe satisfies `pred` and that are legal for `player`, in scan order.
+    fn collect(&self, player: Cell, pred: impl Fn(&Probe) -> bool) -> Vec<(usize, usize)> {
+        (0..self.cells.len())
+            .filter(|&i| pred(self.probe_of(i, player)) && self.valid(i, player))
+            .map(|i| self.cells.get(i))
+            .collect()
+    }
+
+    /// The `n` legal moves of the player to move with the best tactical score
+    /// among the cells selected by `select` (stable: ties keep scan order).
+    fn top_by_tactical_score(
+        &self,
+        board: &Board,
+        n: usize,
+        select: impl Fn(usize) -> bool,
+    ) -> Vec<(usize, usize)> {
+        let mut scored: Vec<(i32, u16)> = Vec::with_capacity(self.cells.len());
+        for i in 0..self.cells.len() {
+            if select(i) {
+                let score = tactical_score(self.quick[i], board, self.player, &self.own[i]);
+                scored.push((score, i as u16));
+            }
+        }
+        scored.sort_by_key(|&(score, _)| std::cmp::Reverse(score));
+        scored
+            .into_iter()
+            .map(|(_, i)| i as usize)
+            .filter(|&i| self.valid(i, self.player))
+            .take(n)
+            .map(|i| self.cells.get(i))
+            .collect()
+    }
+}
+
+/// Generate candidate moves sorted by tactical score.
+#[cfg(test)]
+pub fn get_candidate_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)> {
+    let scan = NodeScan::new(board, player, false);
+    scan.top_by_tactical_score(board, MAX_CANDIDATES, |_| true)
 }
 
 /// Get priority moves (winning, blocking, threatening). All moves are valid.
@@ -79,18 +238,20 @@ pub fn get_priority_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)
         return breaking;
     }
 
-    let winning = find_winning_moves(board, player);
+    let scan = NodeScan::new(board, player, true);
+
+    let winning = scan.collect(player, |p| p.is_win(board, player));
     if !winning.is_empty() {
         return winning;
     }
 
-    let blocking = find_winning_moves(board, opponent);
+    let blocking = scan.collect(opponent, |p| p.is_win(board, opponent));
     if !blocking.is_empty() {
         return blocking;
     }
 
-    let threats4 = find_threat_moves(board, player, 4);
-    let defense4 = find_threat_moves(board, opponent, 4);
+    let threats4 = scan.collect(player, |p| p.max_window() >= 4);
+    let defense4 = scan.collect(opponent, |p| p.max_window() >= 4);
     if !threats4.is_empty() || !defense4.is_empty() {
         let mut combined = threats4;
         for m in defense4 {
@@ -101,69 +262,17 @@ pub fn get_priority_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)
         return combined;
     }
 
-    let threats3 = find_threat_moves(board, player, 3);
-    if !threats3.is_empty() {
-        return top_by_tactical_score(board, threats3, player, MAX_THREE_THREATS);
-    }
-
-    get_candidate_moves(board, player)
-}
-
-/// Keep the `n` best moves of `moves` according to `score_move_tactically`.
-fn top_by_tactical_score(
-    board: &mut Board,
-    moves: Vec<(usize, usize)>,
-    player: Cell,
-    n: usize,
-) -> Vec<(usize, usize)> {
-    let mut scored: Vec<((usize, usize), i32)> = moves
-        .into_iter()
-        .map(|(x, y)| ((x, y), score_move_tactically(board, x, y, player)))
-        .collect();
-    scored.sort_by_key(|&(_, score)| std::cmp::Reverse(score));
-    scored.into_iter().take(n).map(|(pos, _)| pos).collect()
-}
-
-/// Filter candidates that satisfy `pred` after the move is applied.
-///
-/// Every nearby cell is examined: truncating `find_nearby_moves` by scan order
-/// silently dropped threats at the bottom of the board (issue #7). To keep a full
-/// scan cheap, the predicate (make/undo + a few line reads) runs first and the
-/// expensive `is_valid_move` (board clone + double-three scan) only runs on the
-/// handful of cells that pass it.
-fn scan_candidates(
-    board: &mut Board,
-    player: Cell,
-    pred: impl Fn(&Board, usize, usize, Cell) -> bool,
-) -> Vec<(usize, usize)> {
-    let mut result = Vec::new();
-    for (x, y) in board.find_nearby_moves(2) {
-        let undo = board.make_move(x, y, player);
-        let ok = pred(board, x, y, player);
-        board.undo_move(&undo);
-        if ok && is_valid_move(board, x, y, player) {
-            result.push((x, y));
+    // Own 3-threats (legality is checked after ranking, which keeps the same
+    // order as filtering first: the sort is stable).
+    if (0..scan.cells.len()).any(|i| scan.own[i].max_window() >= 3) {
+        let threats3 =
+            scan.top_by_tactical_score(board, MAX_THREE_THREATS, |i| scan.own[i].max_window() >= 3);
+        if !threats3.is_empty() {
+            return threats3;
         }
     }
-    result
-}
 
-/// Longest consecutive line of `player` through `(x, y)`, counted in both directions.
-fn max_line_through(board: &Board, x: i32, y: i32, player: Cell) -> i32 {
-    DIRECTIONS
-        .iter()
-        .map(|&(dx, dy)| board.count_line_through(x, y, dx, dy, player))
-        .max()
-        .unwrap_or(0)
-}
-
-/// Best unblocked 5-window through `(x, y)` over all directions (sees broken shapes).
-fn max_window_through(board: &Board, x: i32, y: i32, player: Cell) -> i32 {
-    DIRECTIONS
-        .iter()
-        .map(|&(dx, dy)| board.best_window_count(x, y, dx, dy, player))
-        .max()
-        .unwrap_or(0)
+    scan.top_by_tactical_score(board, MAX_CANDIDATES, |_| true)
 }
 
 /// Captures that break the five the opponent just completed (endgame capture
@@ -178,10 +287,12 @@ fn find_five_breaking_moves(board: &mut Board, player: Cell) -> Vec<(usize, usiz
         return Vec::new();
     }
     let mut result = Vec::new();
-    for (x, y) in board.find_nearby_moves(2) {
+    for (x, y) in board.nearby_moves(NEARBY_RADIUS as i32).iter() {
+        if board.capture_mask(x, y, player) == 0 {
+            continue;
+        }
         let undo = board.make_move(x, y, player);
-        let broken = !undo.captured.is_empty()
-            && (board.captures(player) >= 5 || !has_five_around(board, lx, ly, opponent));
+        let broken = board.captures(player) >= 5 || !has_five_around(board, lx, ly, opponent);
         board.undo_move(&undo);
         // Capturing moves are always legal (exempt from the double-three rule).
         if broken {
@@ -191,41 +302,41 @@ fn find_five_breaking_moves(board: &mut Board, player: Cell) -> Vec<(usize, usiz
     result
 }
 
+#[cfg(test)]
 pub fn find_winning_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)> {
-    scan_candidates(board, player, |b, x, y, p| {
-        max_line_through(b, x as i32, y as i32, p) >= 5 || b.captures(p) >= 5
-    })
+    let scan = NodeScan::new(board, player, false);
+    scan.collect(player, |p| p.is_win(board, player))
 }
 
+#[cfg(test)]
 pub fn find_threat_moves(
     board: &mut Board,
     player: Cell,
     target_length: i32,
 ) -> Vec<(usize, usize)> {
-    scan_candidates(board, player, |b, x, y, p| {
-        max_window_through(b, x as i32, y as i32, p) >= target_length
-    })
+    let scan = NodeScan::new(board, player, false);
+    scan.collect(player, |p| p.max_window() >= target_length)
 }
 
 /// Get only tactical moves (captures and 4-threats) for quiescence search,
-/// best first. All nearby cells are scanned (see `scan_candidates`).
+/// best first. All nearby cells are scanned.
 pub fn get_tactical_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)> {
+    let lm = LineMasks::new(board);
     let mut tactical: Vec<((usize, usize), i32)> = Vec::new();
 
-    for (x, y) in board.find_nearby_moves(2) {
-        let undo = board.make_move(x, y, player);
-        let xi = x as i32;
-        let yi = y as i32;
-        let captures = undo.captured.len();
-        let max_line = max_window_through(board, xi, yi, player);
-        let is_win = max_line_through(board, xi, yi, player) >= 5 || board.captures(player) >= 5;
-        board.undo_move(&undo);
-
-        if (captures > 0 || max_line >= 4) && is_valid_move(board, x, y, player) {
-            let score = if is_win {
+    for (x, y) in lm.nearby_moves(NEARBY_RADIUS).iter() {
+        let around = around_all(&lm, x, y, player);
+        let mut p = probe(&around, false);
+        if p.pairs > 0 {
+            // The score of a capture also depends on windows below 3.
+            p = probe(&around, true);
+        }
+        let max_line = p.max_window();
+        if (p.pairs > 0 || max_line >= 4) && is_valid(&lm, x, y, player, &p) {
+            let score = if p.is_win(board, player) {
                 1_000_000
             } else {
-                captures as i32 * 10_000 + max_line * 1_000
+                2 * p.pairs as i32 * 10_000 + max_line * 1_000
             };
             tactical.push(((x, y), score));
         }
@@ -233,4 +344,133 @@ pub fn get_tactical_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)
 
     tactical.sort_by_key(|&(_, score)| std::cmp::Reverse(score));
     tactical.into_iter().map(|(pos, _)| pos).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::move_gen_reference as reference;
+    use super::*;
+    use crate::rules::{is_valid_move, is_valid_move_reference, Victory};
+    use rand::rngs::StdRng;
+    use rand::{Rng, SeedableRng};
+
+    /// Random positions reached by legal play, biased towards captures and
+    /// long lines so that every branch of `get_priority_moves` is hit.
+    fn random_positions(seed: u64, games: usize, plies: usize) -> Vec<Board> {
+        let mut rng = StdRng::seed_from_u64(seed);
+        let mut out = Vec::new();
+        for _ in 0..games {
+            let mut b = Board::new();
+            for _ in 0..plies {
+                if crate::rules::check_victory(&b) != Victory::None {
+                    break;
+                }
+                let player = b.turn;
+                let radius = if rng.gen_bool(0.7) { 1 } else { 2 };
+                let legal: Vec<(usize, usize)> = b
+                    .find_nearby_moves(radius)
+                    .into_iter()
+                    .filter(|&(x, y)| is_valid_move_reference(&b, x, y, player))
+                    .collect();
+                if legal.is_empty() {
+                    break;
+                }
+                let (x, y) = legal[rng.gen_range(0..legal.len())];
+                b.make_move(x, y, player);
+                out.push(b.clone());
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn nearby_moves_matches_old_order() {
+        for b in random_positions(1, 5, 40) {
+            let mut old = Vec::new();
+            let mut seen = [[false; BOARD_SIZE]; BOARD_SIZE];
+            for y in 0..BOARD_SIZE {
+                for x in 0..BOARD_SIZE {
+                    if b.cells[y][x] == Cell::Empty {
+                        continue;
+                    }
+                    for dy in -2..=2i32 {
+                        for dx in -2..=2i32 {
+                            let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                            if Board::in_bounds(nx, ny) {
+                                let (ux, uy) = (nx as usize, ny as usize);
+                                if b.cells[uy][ux] == Cell::Empty && !seen[uy][ux] {
+                                    seen[uy][ux] = true;
+                                    old.push((ux, uy));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(b.find_nearby_moves(2), old);
+        }
+    }
+
+    #[test]
+    fn is_valid_move_matches_clone_based_reference() {
+        let mut checked = 0;
+        let mut forbidden = 0;
+        for b in random_positions(2, 30, 80) {
+            for y in 0..BOARD_SIZE {
+                for x in 0..BOARD_SIZE {
+                    for player in [Cell::Black, Cell::White] {
+                        let new = is_valid_move(&b, x, y, player);
+                        assert_eq!(new, is_valid_move_reference(&b, x, y, player));
+                        checked += 1;
+                        forbidden += usize::from(!new && b.cells[y][x] == Cell::Empty);
+                    }
+                }
+            }
+        }
+        assert!(checked > 100_000);
+        assert!(
+            forbidden > 20,
+            "too few double-threes exercised ({forbidden})"
+        );
+    }
+
+    #[test]
+    fn move_gen_matches_reference_on_random_positions() {
+        let positions = random_positions(3, 40, 70);
+        let mut branch_hits = [0usize; 3];
+        for mut b in positions {
+            let before = b.cells;
+            for player in [Cell::Black, Cell::White] {
+                let new = get_priority_moves(&mut b, player);
+                let old = reference::get_priority_moves(&mut b, player);
+                assert_eq!(new, old, "get_priority_moves differs for {player:?}");
+                assert_eq!(
+                    get_tactical_moves(&mut b, player),
+                    reference::get_tactical_moves(&mut b, player)
+                );
+                assert_eq!(
+                    get_candidate_moves(&mut b, player),
+                    reference::get_candidate_moves(&mut b, player)
+                );
+                assert_eq!(
+                    find_winning_moves(&mut b, player),
+                    reference::find_winning_moves(&mut b, player)
+                );
+                for t in 3..=4 {
+                    let threats = find_threat_moves(&mut b, player, t);
+                    assert_eq!(threats, reference::find_threat_moves(&mut b, player, t));
+                    branch_hits[t as usize - 3] += usize::from(!threats.is_empty());
+                }
+                branch_hits[2] += usize::from(!find_winning_moves(&mut b, player).is_empty());
+            }
+            assert!(
+                b.cells == before,
+                "move generation must not modify the board"
+            );
+        }
+        assert!(
+            branch_hits.iter().all(|&h| h > 10),
+            "random positions too tame: {branch_hits:?}"
+        );
+    }
 }

@@ -45,12 +45,12 @@ const CAPTURE_CHANCE: i32 = 900;
 const CAPTURE_RISK: i32 = 300;
 
 // Move-ordering scores (`quick_move_score`), independent of the evaluation scale.
-const SCORE_FOUR_OPEN: i32 = 50_000;
-const SCORE_FOUR_CLOSED: i32 = 8_000;
-const SCORE_THREE_OPEN: i32 = 5_000;
-const SCORE_THREE_CLOSED: i32 = 200;
-const SCORE_TWO_OPEN: i32 = 100;
-const SCORE_TWO_CLOSED: i32 = 10;
+pub const SCORE_FOUR_OPEN: i32 = 50_000;
+pub const SCORE_FOUR_CLOSED: i32 = 8_000;
+pub const SCORE_THREE_OPEN: i32 = 5_000;
+pub const SCORE_THREE_CLOSED: i32 = 200;
+pub const SCORE_TWO_OPEN: i32 = 100;
+pub const SCORE_TWO_CLOSED: i32 = 10;
 
 pub fn evaluate_position(board: &Board, player: Cell) -> i32 {
     let mover = if board.turn == Cell::Empty {
@@ -157,7 +157,8 @@ fn evaluate_for_mover(
 }
 
 /// Number of pairs `player` would capture by playing at `(x, y)`
-/// (allocation-free version of `Board::find_captures_at`).
+/// (allocation-free version of `Board::find_captures`).
+#[cfg(test)]
 fn capture_pairs_at(board: &Board, x: usize, y: usize, player: Cell) -> i32 {
     let opponent = player.opponent();
     let (xi, yi) = (x as i32, y as i32);
@@ -179,7 +180,7 @@ fn capture_pairs_at(board: &Board, x: usize, y: usize, player: Cell) -> i32 {
 
 /// Value of the captures available at a cell for `player` who has already
 /// taken `taken` pairs: a capture that reaches 5 pairs wins the game.
-fn capture_move_value(pairs: i32, taken: u8) -> i32 {
+pub fn capture_move_value(pairs: i32, taken: u8) -> i32 {
     if pairs == 0 {
         0
     } else if taken as i32 + pairs >= 5 {
@@ -192,6 +193,7 @@ fn capture_move_value(pairs: i32, taken: u8) -> i32 {
 /// Cheap move-ordering score (no make/undo): alignment potential for both
 /// players through `(x, y)` plus the captures the move makes (attack) or
 /// prevents (the opponent's capture point is taken).
+#[cfg(test)]
 pub fn quick_move_score(board: &Board, x: usize, y: usize, player: Cell) -> i32 {
     let opponent = player.opponent();
     let attack = directional_score(board, x, y, player);
@@ -215,6 +217,7 @@ pub fn quick_move_score(board: &Board, x: usize, y: usize, player: Cell) -> i32 
     attack + defense * 9 / 10 + captures + capture_block * 9 / 10 + centrality
 }
 
+#[cfg(test)]
 fn directional_score(board: &Board, x: usize, y: usize, player: Cell) -> i32 {
     let mut score = 0;
     let xi = x as i32;
