@@ -87,13 +87,16 @@ pub fn get_priority_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)
         return winning;
     }
 
-    let blocking = find_winning_moves(board, opponent);
+    // Blocks are the opponent's threat cells, but the side to move plays them.
+    let mut blocking = find_winning_moves(board, opponent);
+    blocking.retain(|&(x, y)| is_valid_move(board, x, y, player));
     if !blocking.is_empty() {
         return blocking;
     }
 
     let threats4 = find_threat_moves(board, player, 4);
-    let defense4 = find_threat_moves(board, opponent, 4);
+    let mut defense4 = find_threat_moves(board, opponent, 4);
+    defense4.retain(|&(x, y)| is_valid_move(board, x, y, player));
     if !threats4.is_empty() || !defense4.is_empty() {
         let mut combined = threats4;
         for m in defense4 {

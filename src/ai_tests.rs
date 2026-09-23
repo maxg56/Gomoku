@@ -554,10 +554,9 @@ fn play_ai_vs_ai(seed: u64) -> GameStats {
 /// move at ply 28 (the self-play itself is timing-dependent). Black's (10,5)
 /// is a double-three (row 5 `_XXX_`, diagonal `_XX_X_` through (11,6) and
 /// (13,8), no capture) but blocks White's column 10: `get_priority_moves`
-/// checks the legality of its blocking / defensive moves for the opponent's
-/// colour instead of the side to move, so it offers (10,5) and the AI plays it.
+/// checked the legality of its blocking / defensive moves for the opponent's
+/// colour instead of the side to move, so it offered (10,5) and the AI played it.
 #[test]
-#[ignore = "known bug found by issue #42: blocking moves are legality-checked for the wrong colour"]
 fn priority_moves_are_legal_for_the_side_to_move() {
     let black = [
         (8, 5),

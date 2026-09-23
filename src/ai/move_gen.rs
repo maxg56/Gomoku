@@ -200,6 +200,21 @@ impl NodeScan {
             .collect()
     }
 
+    /// Opponent cells whose probe satisfies `pred` (the opponent's threats) and
+    /// that the player to move may legally play: blocking a threat must not
+    /// be a double-three for the side to move.
+    fn collect_blocks(&self, pred: impl Fn(&Probe) -> bool) -> Vec<(usize, usize)> {
+        let opponent = self.player.opponent();
+        (0..self.cells.len())
+            .filter(|&i| {
+                pred(self.probe_of(i, opponent))
+                    && self.valid(i, opponent)
+                    && self.valid(i, self.player)
+            })
+            .map(|i| self.cells.get(i))
+            .collect()
+    }
+
     /// The `n` legal moves of the player to move with the best tactical score
     /// among the cells selected by `select` (stable: ties keep scan order).
     fn top_by_tactical_score(
@@ -261,13 +276,13 @@ pub fn get_priority_moves_with_width(
         return winning;
     }
 
-    let blocking = scan.collect(opponent, |p| p.is_win(board, opponent));
+    let blocking = scan.collect_blocks(|p| p.is_win(board, opponent));
     if !blocking.is_empty() {
         return blocking;
     }
 
     let threats4 = scan.collect(player, |p| p.max_window() >= 4);
-    let defense4 = scan.collect(opponent, |p| p.max_window() >= 4);
+    let defense4 = scan.collect_blocks(|p| p.max_window() >= 4);
     if !threats4.is_empty() || !defense4.is_empty() {
         let mut combined = threats4;
         for m in defense4 {
