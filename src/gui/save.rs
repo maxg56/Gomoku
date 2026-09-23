@@ -114,7 +114,7 @@ pub fn load_from_file(path: &Path) -> Result<(GameMode, Game), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gui::game::MoveInfo;
+    use crate::gui::game::{full_board_draw_actions, MoveInfo};
     use crate::gui::opening::SwapChoice;
 
     fn sample_game() -> Game {
@@ -159,6 +159,18 @@ mod tests {
             assert!(m == mode);
             assert_eq!(g.rule(), OpeningRule::Pro);
         }
+    }
+
+    /// Issue #41: a drawn game stays drawn after a save / load round trip.
+    #[test]
+    fn drawn_game_round_trip() {
+        let game = Game::replay(OpeningRule::Standard, &full_board_draw_actions()).unwrap();
+        assert!(game.draw);
+        let json = to_json(GameMode::HumanVsHuman, &game).unwrap();
+        let (_, loaded) = from_json(&json).unwrap();
+        assert!(loaded.draw && loaded.is_over());
+        assert_eq!(loaded.winner, crate::rules::Victory::None);
+        assert_eq!(loaded.board.cells, game.board.cells);
     }
 
     #[test]

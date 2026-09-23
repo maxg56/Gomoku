@@ -70,7 +70,7 @@ Le code des règles est dans `src/board.rs` (pose, captures, hash) et `src/rules
 
 - **Alignement** : 5 pierres consécutives ou plus, horizontalement, verticalement ou en diagonale, sous réserve de la règle de capture en fin de partie.
 - **Captures** : 5 paires capturées (10 pierres) donnent la victoire immédiatement.
-- **Nulle** : plateau plein (ou plus aucun coup légal) sans vainqueur.
+- **Nulle** : le joueur au trait n'a plus aucun coup légal, sans vainqueur. Le test est fait par `Game` après chaque action (coup humain ou de l'IA, annuler / rétablir, chargement), donc une sauvegarde d'une partie nulle se recharge nulle. En pratique, cela veut dire **plateau plein** : la dernière case vide (ordre de lecture) est toujours légale, car un double-trois demande une case vide de chaque côté de la pierre sur deux lignes (voir `docs/DEFENSE.md`, 3.3). Le message indique la raison (« Draw: the board is full »).
 
 ### Captures
 

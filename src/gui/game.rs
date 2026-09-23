@@ -53,7 +53,9 @@ pub struct Game {
     pub board: Board,
     pub opening: Opening,
     pub winner: Victory,
-    /// Board full (or no legal move) without a winner.
+    /// No winner and the colour to move has no legal move (in practice:
+    /// the board is full, see `has_legal_move`). Derived from the position
+    /// after every action, so replay (undo/redo, load) restores it.
     pub draw: bool,
     entries: Vec<Entry>,
     redo: Vec<Entry>,
@@ -120,11 +122,42 @@ impl Game {
         if self.is_over() {
             return Err(String::from("The game is over"));
         }
+        self.check_stone(x, y)
+    }
+
+    /// Opening rule + `rules::is_valid_move` for the colour to move,
+    /// regardless of whether the game is over.
+    fn check_stone(&self, x: usize, y: usize) -> Result<(), String> {
         self.opening.check_move(&self.board, x, y)?;
         if !is_valid_move(&self.board, x, y, self.board.turn) {
             return Err(format!("Invalid move at ({}, {})", x, y));
         }
         Ok(())
+    }
+
+    /// Whether the colour to move can place a stone somewhere (during a
+    /// swap colour choice: whether any cell is empty).
+    ///
+    /// The empty cells are probed from the last one in reading order. That
+    /// cell is always legal for both colours: every free-three pattern has an
+    /// empty cell on each side of the played stone, and the last empty cell
+    /// has no empty cell after it on any of its four lines, so it can never
+    /// be a double-three. The first probe therefore answers, unless an
+    /// opening rule (Pro) refuses that cell; the scan then goes on. As a
+    /// consequence, "no legal move" only happens on a full board.
+    pub fn has_legal_move(&self) -> bool {
+        if self.opening.is_choosing() {
+            return self.has_empty_cell();
+        }
+        (0..BOARD_SIZE)
+            .rev()
+            .flat_map(|y| (0..BOARD_SIZE).rev().map(move |x| (x, y)))
+            .any(|(x, y)| self.board.cells[y][x] == Cell::Empty && self.check_stone(x, y).is_ok())
+    }
+
+    /// No empty cell left.
+    pub fn board_full(&self) -> bool {
+        !self.has_empty_cell()
     }
 
     /// Play a stone for the colour to move. Clears the redo stack.
@@ -149,7 +182,6 @@ impl Game {
                 self.board.make_move(x, y, player);
                 self.opening.after_move();
                 self.winner = check_victory(&self.board);
-                self.draw = self.winner == Victory::None && !self.has_empty_cell();
             }
             Action::Choose(choice) => {
                 if self.is_over() {
@@ -158,6 +190,9 @@ impl Game {
                 self.opening.choose(choice)?;
             }
         }
+        // Draw: the colour to move (possibly changed by a swap choice) has
+        // no legal move. Covers human moves, AI moves and replays alike.
+        self.draw = self.winner == Victory::None && !self.has_legal_move();
         let score = score.unwrap_or_else(|| match action {
             Action::Move { .. } => heuristic_balance(&self.board),
             Action::Choose(_) => self.entries.last().map_or(0, |e| e.score),
@@ -211,7 +246,8 @@ impl Game {
         true
     }
 
-    /// Declare a draw (e.g. the side to move has no legal move).
+    /// Declare a draw. `apply` already detects positions where the colour to
+    /// move has no legal move; this is a defensive fallback for the AI path.
     pub fn set_draw(&mut self) {
         if self.winner == Victory::None {
             self.draw = true;
@@ -267,6 +303,42 @@ impl Game {
             SwapChoice::TakeWhite
         }
     }
+}
+
+/// Test support: a legal Standard game that fills the whole board without a
+/// winner (a draw by full board, i.e. no legal move left for White).
+///
+/// Target colours: `(x + shift(y)) % 2`, with a per-row shift chosen so that
+/// no line holds five stones of one colour or a pair flanked by the other
+/// colour (so no capture can ever happen), and so that Black has exactly one
+/// stone more than White (181 / 180). Moves are ordered greedily: the first
+/// remaining cell of the colour to move that is legal (not a double-three).
+#[cfg(test)]
+pub fn full_board_draw_actions() -> Vec<Action> {
+    const ROW_SHIFT: u32 = 0b000_0100_0101_1110_1111;
+    let colour = |x: usize, y: usize| {
+        if (x as u32 + ((ROW_SHIFT >> y) & 1)) % 2 == 1 {
+            Cell::Black
+        } else {
+            Cell::White
+        }
+    };
+    let mut game = Game::new(OpeningRule::Standard);
+    let mut remaining: Vec<(usize, usize)> = (0..BOARD_SIZE)
+        .flat_map(|y| (0..BOARD_SIZE).map(move |x| (x, y)))
+        .collect();
+    let mut actions = Vec::with_capacity(remaining.len());
+    while !remaining.is_empty() {
+        let turn = game.board.turn;
+        let i = remaining
+            .iter()
+            .position(|&(x, y)| colour(x, y) == turn && game.check_move(x, y).is_ok())
+            .expect("no legal cell of the right colour left");
+        let (x, y) = remaining.remove(i);
+        game.play(x, y, MoveInfo::default()).unwrap();
+        actions.push(Action::Move { x, y });
+    }
+    actions
 }
 
 #[cfg(test)]
@@ -438,5 +510,84 @@ mod tests {
         let c = game.auto_choice();
         assert!(c == SwapChoice::TakeBlack || c == SwapChoice::TakeWhite);
         game.choose(c).unwrap();
+    }
+
+    #[test]
+    fn full_board_ends_in_a_draw() {
+        let actions = full_board_draw_actions();
+        assert_eq!(actions.len(), BOARD_SIZE * BOARD_SIZE);
+        let (last, before) = actions.split_last().unwrap();
+        let mut game = Game::replay(OpeningRule::Standard, before).unwrap();
+        // One empty cell left: still playable, no capture happened.
+        assert!(!game.is_over());
+        assert!(game.has_legal_move());
+        assert_eq!(game.board.black_captures + game.board.white_captures, 0);
+        let Action::Move { x, y } = *last else {
+            panic!("expected a stone");
+        };
+        game.play(x, y, MoveInfo::default()).unwrap();
+        assert_eq!(game.winner, Victory::None);
+        assert!(game.draw && game.is_over() && game.board_full());
+        assert!(!game.has_legal_move());
+        assert_eq!(game.fallback_move(), None);
+        assert_eq!(game.check_move(0, 0), Err(String::from("The game is over")));
+
+        // Undo resumes the game, redo restores the draw.
+        assert!(game.undo());
+        assert!(!game.is_over());
+        assert!(game.redo());
+        assert!(game.draw);
+        // Replaying the whole record (what loading a save does) gives the draw.
+        let replayed = Game::replay(OpeningRule::Standard, &game.actions()).unwrap();
+        assert!(replayed.draw && replayed.winner == Victory::None);
+    }
+
+    /// Issue #41: a double-three needs an empty cell on both sides of the
+    /// played stone along two lines, so the last empty cell in reading order
+    /// is always legal and "no legal move" can only mean "board full". Checked
+    /// on random, dense positions (not necessarily reachable) for both colours.
+    #[test]
+    fn last_empty_cell_is_always_legal() {
+        use rand::{Rng, SeedableRng};
+        let mut rng = rand::rngs::StdRng::seed_from_u64(41);
+        for round in 0..2000 {
+            let mut game = Game::new(OpeningRule::Standard);
+            let fill = 0.5 + 0.5 * (round as f64 / 2000.0);
+            for y in 0..BOARD_SIZE {
+                for x in 0..BOARD_SIZE {
+                    if rng.gen_bool(fill) {
+                        game.board.cells[y][x] = if rng.gen_bool(0.5) {
+                            Cell::Black
+                        } else {
+                            Cell::White
+                        };
+                    }
+                }
+            }
+            let last_empty = (0..BOARD_SIZE)
+                .rev()
+                .flat_map(|y| (0..BOARD_SIZE).rev().map(move |x| (x, y)))
+                .find(|&(x, y)| game.board.cells[y][x] == Cell::Empty);
+            for player in [Cell::Black, Cell::White] {
+                game.board.turn = player;
+                if let Some((x, y)) = last_empty {
+                    assert!(
+                        is_valid_move(&game.board, x, y, player),
+                        "round {round}: last empty cell ({x}, {y}) refused for {player:?}"
+                    );
+                }
+                assert_eq!(game.has_legal_move(), last_empty.is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn has_legal_move_respects_pro_rule() {
+        let mut game = Game::new(OpeningRule::Pro);
+        // First stone: only the centre is allowed, and it is found.
+        assert!(game.has_legal_move());
+        play_all(&mut game, &[(9, 9), (10, 10)]);
+        assert!(game.has_legal_move());
+        assert!(!game.is_over());
     }
 }

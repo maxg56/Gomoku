@@ -212,7 +212,7 @@ impl GomokuApp {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::game::MoveInfo;
+    use super::game::{Action, MoveInfo};
     use super::opening::{Phase, SwapChoice};
     use super::*;
     use crate::rules::Victory;
@@ -498,11 +498,69 @@ mod tests {
         assert_eq!(app.status_message, "White wins by capture (5 pairs)");
     }
 
+    /// Issue #41: the last stone of a full board ends the game in a draw,
+    /// whoever plays it (human click or AI move), in every mode, and the draw
+    /// survives a save / load. No AI search is started afterwards.
     #[test]
-    fn end_message_states_draw() {
+    fn full_board_is_a_draw_in_every_mode() {
+        let actions = super::game::full_board_draw_actions();
+        let (last, before) = actions.split_last().unwrap();
+        let Action::Move { x, y } = *last else {
+            panic!("expected a stone");
+        };
+        // The last stone is Black's (361 stones, Black first).
+        let modes = [
+            (GameMode::HumanVsHuman, false),
+            (
+                GameMode::HumanVsAI {
+                    ai_color: Cell::White,
+                },
+                false,
+            ),
+            (
+                GameMode::HumanVsAI {
+                    ai_color: Cell::Black,
+                },
+                true,
+            ),
+            (GameMode::AIVsAI, true),
+        ];
+        for (mode, ai_plays_last) in modes {
+            let mut app = GomokuApp::with_ais([small_ai(), small_ai(), small_ai(), small_ai()]);
+            fast_settings(&mut app);
+            app.mode = mode;
+            app.game = super::game::Game::replay(OpeningRule::Standard, before).unwrap();
+            app.on_game_changed();
+            assert!(!app.game.is_over());
+            if ai_plays_last {
+                app.apply_ai_move((x, y), MoveInfo::default());
+            } else {
+                app.play_move(x, y);
+            }
+            assert!(app.game.draw, "{mode:?}");
+            assert_eq!(app.status_message, "Draw: the board is full", "{mode:?}");
+            app.spectator.paused = false;
+            app.schedule_ai_searches();
+            assert!(!app.ai_thinking(), "{mode:?}");
+            assert!(!app.needs_suggestion(), "{mode:?}");
+
+            let json = super::save::to_json(app.mode, &app.game).unwrap();
+            app.reset();
+            assert!(!app.game.is_over());
+            app.load_json(&json);
+            assert!(app.game.draw, "{mode:?}");
+            assert_eq!(
+                app.status_message,
+                "Game loaded from memory (Draw: the board is full)"
+            );
+        }
+    }
+
+    #[test]
+    fn end_message_states_no_legal_move_draw() {
         let mut app = GomokuApp::with_ais([None, None, None, None]);
         app.game.set_draw();
         app.refresh_status();
-        assert_eq!(app.status_message, "Draw");
+        assert_eq!(app.status_message, "Draw: Black has no legal move");
     }
 }

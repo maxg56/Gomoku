@@ -67,7 +67,17 @@ impl GomokuApp {
                     format!("{name} wins by alignment")
                 }
             }
-            Victory::None if self.game.draw => String::from("Draw"),
+            Victory::None if self.game.draw => {
+                if self.game.board_full() {
+                    String::from("Draw: the board is full")
+                } else {
+                    let name = match self.game.board.turn {
+                        Cell::Black => "Black",
+                        _ => "White",
+                    };
+                    format!("Draw: {name} has no legal move")
+                }
+            }
             Victory::None => match self.game.board.turn {
                 Cell::Black => String::from("Black's turn"),
                 _ => String::from("White's turn"),
@@ -104,16 +114,17 @@ impl GomokuApp {
 
     /// Play an AI move. A move refused by the opening rule (e.g. Pro) is
     /// replaced by the best legal move by static evaluation.
-    fn apply_ai_move(&mut self, (x, y): (usize, usize), info: MoveInfo) {
+    pub(super) fn apply_ai_move(&mut self, (x, y): (usize, usize), info: MoveInfo) {
         let mv = if self.game.check_move(x, y).is_ok() {
             Some((x, y))
         } else {
             self.game.fallback_move()
         };
         let Some((x, y)) = mv else {
+            // Defensive: `Game` already declares the draw when the colour to
+            // move has no legal move, so no search should get here.
             self.game.set_draw();
             self.on_game_changed();
-            self.status_message = String::from("No legal move left: draw");
             return;
         };
         match self.game.play(x, y, info) {
@@ -195,7 +206,12 @@ impl GomokuApp {
                     self.spectator.paused = true;
                 }
                 self.on_game_changed();
-                self.status_message = format!("Game loaded from {}", source);
+                // Keep the result of a finished game visible after loading.
+                self.status_message = if self.game.is_over() {
+                    format!("Game loaded from {} ({})", source, self.status_message)
+                } else {
+                    format!("Game loaded from {}", source)
+                };
             }
             // The current game is left untouched.
             Err(e) => self.status_message = e,
