@@ -480,6 +480,56 @@ fn double_three_made_by_capturing_is_legal_in_other_directions() {
     assert!(is_valid_move(&b, 9, 9, Cell::Black));
 }
 
+/// Annex of the subject, double-three example a/b. The exact coordinates of
+/// the figure are not reproduced: this is the canonical shape it shows, two
+/// free-threes crossing at the played stone (one solid `_XXX_` on the row,
+/// one split `_X_XX_` on the anti-diagonal).
+/// (a) the move creates two free-threes: forbidden.
+/// (b) the same shape with an opponent ("blue") stone closing one end of the
+///     split three: only one free-three is left, so the move is legal.
+fn annex_double_three(blue: bool) -> Board {
+    let mut b = Board::new();
+    // Row: X X [played] -> _XXX_ with (6,9) and (10,9) empty.
+    set(&mut b, 7, 9, Cell::Black);
+    set(&mut b, 8, 9, Cell::Black);
+    // Anti-diagonal: [played] _ X X -> _X_XX_ with (8,10) and (13,5) empty.
+    set(&mut b, 11, 7, Cell::Black);
+    set(&mut b, 12, 6, Cell::Black);
+    if blue {
+        set(&mut b, 13, 5, Cell::White);
+    }
+    b.recompute_hash();
+    b
+}
+
+#[test]
+fn annex_example_a_double_three_is_forbidden() {
+    let b = annex_double_three(false);
+    assert!(!is_valid_move(&b, 9, 9, Cell::Black));
+    assert!(!is_valid_move_reference(&b, 9, 9, Cell::Black));
+    // Each three alone is a legal free-three.
+    let mut row_only = b.clone();
+    set(&mut row_only, 11, 7, Cell::Empty);
+    assert!(is_valid_move(&row_only, 9, 9, Cell::Black));
+    let mut diag_only = b.clone();
+    set(&mut diag_only, 7, 9, Cell::Empty);
+    assert!(is_valid_move(&diag_only, 9, 9, Cell::Black));
+    // White may play the same cell.
+    assert!(is_valid_move(&b, 9, 9, Cell::White));
+}
+
+#[test]
+fn annex_example_b_blocked_three_makes_the_move_legal() {
+    let b = annex_double_three(true);
+    assert!(is_valid_move(&b, 9, 9, Cell::Black));
+    assert!(is_valid_move_reference(&b, 9, 9, Cell::Black));
+    let mut after = b.clone();
+    after.make_move(9, 9, Cell::Black);
+    assert!(!is_double_three_move(&after, 9, 9, Cell::Black));
+    // No capture involved: the move is legal only because of the blue stone.
+    assert_eq!(after.captures(Cell::Black), 0);
+}
+
 #[test]
 fn double_four_is_legal_in_every_direction_pair() {
     for (i, &da) in LINE_DIRS.iter().enumerate() {

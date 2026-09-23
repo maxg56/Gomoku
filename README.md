@@ -216,6 +216,14 @@ cargo test --release bench_100_moves_min_depth_10 -- --ignored --nocapture
 cargo test --release bench_100_moves_average -- --ignored --nocapture
 cargo test --release audit_selfplay_depth -- --ignored --nocapture
 cargo test --release bench_fixed_depth_nodes_per_second -- --ignored --nocapture
+
+# Robustesse : 40 parties IA vs IA complètes (test #[ignore], ≈ 1 min en release)
+cargo test --release ai_vs_ai_many_games -- --ignored --nocapture
+# Reproduction déterministe du bug de légalité qu'il a trouvé (ignoré tant que non corrigé)
+cargo test priority_moves_are_legal_for_the_side_to_move -- --ignored
+
+# Exemple a/b du double-trois de l'annexe du sujet (non ignoré)
+cargo test annex_example
 ```
 
 - `src/tests.rs` : plateau, captures, victoires, double-trois, règle de fin de partie, hash Zobrist, coups gagnants et blocages de l'IA.

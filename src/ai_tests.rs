@@ -1,8 +1,10 @@
 //! AI coverage (issue #16): heuristic sanity, winning/threat move detection at
-//! both ends of a line, AI vs random player, and the 100-move benchmark.
+//! both ends of a line, AI vs random player, the 100-move benchmark and many
+//! complete AI vs AI games (issue #42).
 //!
-//! The benchmark is `#[ignore]`d; run it in release mode:
-//! `cargo test --release bench_100_moves_average -- --ignored --nocapture`.
+//! The benchmark and the AI vs AI games are `#[ignore]`d; run them in release mode:
+//! `cargo test --release bench_100_moves_average -- --ignored --nocapture`,
+//! `cargo test --release ai_vs_ai_many_games -- --ignored --nocapture`.
 
 use crate::ai::heuristic::evaluate_position;
 use crate::ai::move_gen::{
@@ -428,4 +430,232 @@ fn run_100_move_bench() -> BenchStats {
         avg_ms: avg,
         min_depth,
     }
+}
+
+// ---------------------------------------------------------------------------
+// Many complete AI vs AI games (issue #42, release only)
+// ---------------------------------------------------------------------------
+
+const SELFPLAY_GAMES: u64 = 40;
+/// Time budget per move. Iterative deepening starts no new depth with less
+/// than 50 ms left, so 100 ms gives about 50 ms of real search per move.
+const SELFPLAY_TIME_MS: u64 = 100;
+const SELFPLAY_DEPTH: i32 = 10;
+/// A game still going after this many plies is counted as a draw.
+const SELFPLAY_MAX_PLIES: u32 = 300;
+
+/// How one self-play game ended.
+#[derive(Debug, PartialEq)]
+enum GameEnd {
+    Win(Cell),
+    /// The side to move has no legal move (includes a full board).
+    NoLegalMove,
+    /// `SELFPLAY_MAX_PLIES` reached.
+    MoveCap,
+    /// The AI returned an illegal move (description and position).
+    IllegalMove(String),
+}
+
+struct GameStats {
+    end: GameEnd,
+    plies: u32,
+    ai_times_ms: Vec<f64>,
+}
+
+/// The board as text, row `y` per line (`X` Black, `O` White), for failure messages.
+fn board_ascii(b: &Board) -> String {
+    let mut s = String::from("   ");
+    for x in 0..BOARD_SIZE {
+        s += &format!("{x:>3}");
+    }
+    for y in 0..BOARD_SIZE {
+        s += &format!("\n{y:>3}");
+        for x in 0..BOARD_SIZE {
+            s += match b.cells[y][x] {
+                Cell::Black => "  X",
+                Cell::White => "  O",
+                Cell::Empty => "  .",
+            };
+        }
+    }
+    s
+}
+
+fn any_legal_move(b: &Board) -> bool {
+    (0..BOARD_SIZE).any(|y| (0..BOARD_SIZE).any(|x| is_valid_move(b, x, y, b.turn)))
+}
+
+/// Plays one complete game between two independent AIs (as in the GUI's
+/// AI vs AI mode). The opening is 1 to 4 random legal plies drawn from `seed`
+/// (the first one near the centre), so that games differ.
+fn play_ai_vs_ai(seed: u64) -> GameStats {
+    use rand::{Rng, SeedableRng};
+    let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+    let mut ais = [
+        MinimaxAI::new(SELFPLAY_DEPTH, SELFPLAY_TIME_MS),
+        MinimaxAI::new(SELFPLAY_DEPTH, SELFPLAY_TIME_MS),
+    ];
+    let mut b = Board::new();
+    let mut ai_times_ms = Vec::new();
+
+    let opening = rng.gen_range(1..=4);
+    for i in 0..opening {
+        let player = b.turn;
+        let (x, y) = if i == 0 {
+            (rng.gen_range(6..13), rng.gen_range(6..13))
+        } else {
+            random_legal_move(&b, &mut rng).expect("no legal opening move")
+        };
+        assert!(
+            is_valid_move(&b, x, y, player),
+            "seed {seed}: illegal opening ({x},{y})"
+        );
+        b.make_move(x, y, player);
+    }
+
+    let end = loop {
+        match check_victory(&b) {
+            Victory::Win(c) => break GameEnd::Win(c),
+            Victory::None => {}
+        }
+        if b.move_count >= SELFPLAY_MAX_PLIES {
+            break GameEnd::MoveCap;
+        }
+        if !any_legal_move(&b) {
+            break GameEnd::NoLegalMove;
+        }
+        let player = b.turn;
+        let t = std::time::Instant::now();
+        let (x, y) = ais[usize::from(player == Cell::White)].get_best_move(&b);
+        ai_times_ms.push(t.elapsed().as_secs_f64() * 1000.0);
+        if !is_valid_move(&b, x, y, player) {
+            // Stop this game but keep going with the others, so that the
+            // summary is printed; the test fails at the end.
+            break GameEnd::IllegalMove(format!(
+                "seed {seed:#x}, ply {}: {player:?} to move played illegal ({x},{y}) \
+                 (cell {:?}, captures B{} W{})\n{}",
+                b.move_count,
+                b.cells[y][x],
+                b.captures(Cell::Black),
+                b.captures(Cell::White),
+                board_ascii(&b)
+            ));
+        }
+        b.make_move(x, y, player);
+    };
+    GameStats {
+        end,
+        plies: b.move_count,
+        ai_times_ms,
+    }
+}
+
+/// Position of game 13 (seed 0x42000d) of one run of the test below, Black to
+/// move at ply 28 (the self-play itself is timing-dependent). Black's (10,5)
+/// is a double-three (row 5 `_XXX_`, diagonal `_XX_X_` through (11,6) and
+/// (13,8), no capture) but blocks White's column 10: `get_priority_moves`
+/// checks the legality of its blocking / defensive moves for the opponent's
+/// colour instead of the side to move, so it offers (10,5) and the AI plays it.
+#[test]
+#[ignore = "known bug found by issue #42: blocking moves are legality-checked for the wrong colour"]
+fn priority_moves_are_legal_for_the_side_to_move() {
+    let black = [
+        (8, 5),
+        (9, 5),
+        (11, 6),
+        (6, 7),
+        (11, 7),
+        (8, 8),
+        (13, 8),
+        (10, 9),
+        (7, 10),
+        (9, 10),
+        (13, 10),
+        (10, 11),
+        (11, 12),
+        (12, 13),
+    ];
+    let white = [
+        (9, 6),
+        (10, 6),
+        (7, 7),
+        (8, 7),
+        (9, 7),
+        (10, 7),
+        (9, 8),
+        (10, 8),
+        (11, 8),
+        (8, 9),
+        (12, 9),
+        (10, 10),
+        (6, 11),
+        (13, 14),
+    ];
+    let mut b = board_with(&black, &white);
+    b.turn = Cell::Black;
+    assert!(!is_valid_move(&b, 10, 5, Cell::Black));
+    let moves = crate::ai::move_gen::get_priority_moves(&mut b, Cell::Black);
+    for &(x, y) in &moves {
+        assert!(
+            is_valid_move(&b, x, y, Cell::Black),
+            "illegal priority move ({x},{y}) in {moves:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "slow: cargo test --release ai_vs_ai_many_games -- --ignored --nocapture"]
+fn ai_vs_ai_many_games_are_legal_and_finish() {
+    let (mut black, mut white, mut draws) = (0, 0, 0);
+    let mut plies = 0u32;
+    let mut times: Vec<f64> = Vec::new();
+    // Panics and illegal moves are collected (with the seed) so that every
+    // game runs and the summary is printed; the test fails at the end.
+    let mut failures: Vec<String> = Vec::new();
+    for game in 0..SELFPLAY_GAMES {
+        let seed = 0x42_0000 + game;
+        let Ok(stats) = std::panic::catch_unwind(|| play_ai_vs_ai(seed)) else {
+            eprintln!("game {game:2} (seed {seed:#x}): PANIC");
+            failures.push(format!("game {game} (seed {seed:#x}) panicked"));
+            continue;
+        };
+        match &stats.end {
+            GameEnd::Win(c) => {
+                eprintln!(
+                    "game {game:2} (seed {seed:#x}): {c:?} wins after {} plies",
+                    stats.plies
+                );
+                if *c == Cell::Black {
+                    black += 1;
+                } else {
+                    white += 1;
+                }
+            }
+            GameEnd::NoLegalMove | GameEnd::MoveCap => {
+                eprintln!(
+                    "game {game:2} (seed {seed:#x}): draw ({:?}) after {} plies",
+                    stats.end, stats.plies
+                );
+                draws += 1;
+            }
+            GameEnd::IllegalMove(msg) => {
+                eprintln!("game {game:2} (seed {seed:#x}): ILLEGAL MOVE\n{msg}");
+                failures.push(format!("game {game}: {}", msg.lines().next().unwrap_or("")));
+            }
+        }
+        plies += stats.plies;
+        times.extend(stats.ai_times_ms);
+    }
+    let avg = times.iter().sum::<f64>() / times.len().max(1) as f64;
+    let max = times.iter().cloned().fold(0.0, f64::max);
+    eprintln!(
+        "{SELFPLAY_GAMES} games ({SELFPLAY_TIME_MS} ms/move, max depth {SELFPLAY_DEPTH}): \
+         Black {black} wins, White {white} wins, {draws} draws, {} failed; \
+         avg {:.1} plies/game; {} AI moves, avg {avg:.1} ms, max {max:.1} ms",
+        failures.len(),
+        plies as f64 / SELFPLAY_GAMES as f64,
+        times.len()
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert_eq!(black + white + draws, SELFPLAY_GAMES);
 }
