@@ -15,7 +15,12 @@ use super::lines::{self, Around, LineMasks};
 use crate::board::*;
 use crate::rules::{has_five_around, last_move_in_five};
 
-const MAX_CANDIDATES: usize = 10;
+/// Quiet candidates kept at a node near the root.
+pub const MAX_CANDIDATES: usize = 10;
+/// Quiet candidates kept deeper in the tree (see `MinimaxAI`): tapering the
+/// width with depth is what makes depth >= 10 affordable in quiet openings
+/// (issue #10). Forcing moves (wins, blocks, 4- and 3-threats) are unaffected.
+pub const DEEP_CANDIDATES: usize = 8;
 /// Number of own 3-threats kept at a node (ranked by tactical score, not scan order).
 const MAX_THREE_THREATS: usize = 5;
 const NEARBY_RADIUS: usize = 2;
@@ -229,6 +234,16 @@ pub fn get_candidate_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize
 
 /// Get priority moves (winning, blocking, threatening). All moves are valid.
 pub fn get_priority_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)> {
+    get_priority_moves_with_width(board, player, MAX_CANDIDATES)
+}
+
+/// `get_priority_moves` keeping at most `width` quiet candidates when the
+/// position has no forcing move.
+pub fn get_priority_moves_with_width(
+    board: &mut Board,
+    player: Cell,
+    width: usize,
+) -> Vec<(usize, usize)> {
     let opponent = player.opponent();
 
     // The opponent just completed a (breakable) five: only a capture that
@@ -272,7 +287,7 @@ pub fn get_priority_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)
         }
     }
 
-    scan.top_by_tactical_score(board, MAX_CANDIDATES, |_| true)
+    scan.top_by_tactical_score(board, width, |_| true)
 }
 
 /// Captures that break the five the opponent just completed (endgame capture
@@ -381,6 +396,21 @@ mod tests {
             }
         }
         out
+    }
+
+    /// A narrower width only truncates the quiet candidate list; forcing
+    /// move lists are unchanged.
+    #[test]
+    fn width_only_truncates_quiet_candidates() {
+        for mut b in random_positions(4, 10, 40) {
+            let player = b.turn;
+            let full = get_priority_moves(&mut b, player);
+            let narrow = get_priority_moves_with_width(&mut b, player, DEEP_CANDIDATES);
+            assert!(
+                narrow == full || (narrow.len() == DEEP_CANDIDATES && full.starts_with(&narrow)),
+                "{narrow:?} vs {full:?}"
+            );
+        }
     }
 
     #[test]

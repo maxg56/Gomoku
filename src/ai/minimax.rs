@@ -1,7 +1,10 @@
 use std::time::Instant;
 
 use super::heuristic;
-use super::move_gen::{get_priority_moves, get_tactical_moves};
+use super::move_gen::{
+    get_priority_moves, get_priority_moves_with_width, get_tactical_moves, DEEP_CANDIDATES,
+    MAX_CANDIDATES,
+};
 use super::transposition::{NodeType, TranspositionTable};
 use crate::board::*;
 use crate::rules::{check_victory_fast, last_move_in_five, Victory};
@@ -10,6 +13,9 @@ const ASPIRATION_INIT_DELTA: i32 = 50;
 const ASPIRATION_MAX_DELTA: i32 = 2000;
 const MAX_KILLER_DEPTH: usize = 30;
 const NULL_MOVE_R: i32 = 2;
+/// Nodes at a ply up to this one keep `MAX_CANDIDATES` quiet moves, deeper
+/// nodes `DEEP_CANDIDATES` (issue #10).
+const FULL_WIDTH_PLIES: i32 = 0;
 const NULL_MOVE_HASH_XOR: u64 = 0x9E3779B97F4A7C15;
 /// XORed into both TT keys when searching for White. Scores are stored from
 /// `ai_player`'s point of view and the evaluation is not antisymmetric, so an
@@ -42,6 +48,9 @@ pub struct MinimaxAI {
     node_limit: u64,
     /// XOR mask applied to the board hashes for TT access (see `PERSPECTIVE_KEY_WHITE`).
     tt_key: (u64, u64),
+    /// Nominal depth of the current iterative-deepening iteration (the ply of
+    /// a node is `iter_depth - depth`).
+    iter_depth: i32,
     pub reached_depth: i32,
     pub last_search_time_ms: u64,
     pub last_nodes: u64,
@@ -62,6 +71,7 @@ impl MinimaxAI {
             aborted: false,
             node_limit: u64::MAX,
             tt_key: (0, 0),
+            iter_depth: 0,
             reached_depth: 0,
             last_search_time_ms: 0,
             last_nodes: 0,
@@ -228,6 +238,7 @@ impl MinimaxAI {
         mut alpha: i32,
         beta: i32,
     ) -> Option<((usize, usize), i32)> {
+        self.iter_depth = depth;
         let mut best_move = moves[0];
         let mut best_value = i32::MIN;
 
@@ -368,7 +379,12 @@ impl MinimaxAI {
         }
 
         if !cut {
-            let mut moves = get_priority_moves(board, current_player);
+            let width = if self.iter_depth - depth <= FULL_WIDTH_PLIES {
+                MAX_CANDIDATES
+            } else {
+                DEEP_CANDIDATES
+            };
+            let mut moves = get_priority_moves_with_width(board, current_player, width);
             if let Some(mv) = tt_move {
                 moves.retain(|&m| m != mv);
             }
