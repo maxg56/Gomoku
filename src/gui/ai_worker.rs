@@ -36,6 +36,8 @@ pub struct SearchResult {
     pub elapsed_ms: u64,
     pub depth: i32,
     pub nodes: u64,
+    /// Score of the last completed iteration, from the mover's point of view.
+    pub score: i32,
 }
 
 /// Event produced by `AiWorker::poll`.
@@ -96,6 +98,7 @@ impl AiWorker {
                     elapsed_ms: start.elapsed().as_millis() as u64,
                     depth: ai.reached_depth,
                     nodes: ai.last_nodes,
+                    score: ai.last_score,
                 };
                 // The receiver may be gone (app closed): ignore the error.
                 let _ = tx.send((ai, result));

@@ -13,6 +13,7 @@ IA de Gomoku en Rust (projet 42) : plateau 19×19, captures de paires, interdict
 - [Règles implémentées](#règles-implémentées)
 - [Architecture de l'IA](#architecture-de-lia)
 - [Interface graphique](#interface-graphique)
+- [Bonus](#bonus)
 - [Tests et CI](#tests-et-ci)
 - [Mesurer les performances](#mesurer-les-performances)
 - [Arborescence](#arborescence)
@@ -38,7 +39,7 @@ cargo run --release   # équivalent sans passer par le Makefile
 
 Le binaire s'appelle **`Gomoku`** (`[[bin]]` dans `Cargo.toml`). Le profil release active `opt-level = 3`, `lto = true` et `codegen-units = 1`.
 
-Dépendances (`Cargo.toml`) : `eframe 0.31` (egui n'est pas une dépendance directe, il est réexporté par `eframe::egui`), et `rand 0.8` pour les clés Zobrist. La feature cargo `debug` (`cargo run --release --features debug`) affiche sur stderr les statistiques de chaque recherche (profondeur, temps, nœuds, hits TT).
+Dépendances (`Cargo.toml`) : `eframe 0.31` (egui n'est pas une dépendance directe, il est réexporté par `eframe::egui`), `rand 0.8` pour les clés Zobrist, et `serde` / `serde_json` pour la sauvegarde des parties. La feature cargo `debug` (`cargo run --release --features debug`) affiche sur stderr les statistiques de chaque recherche (profondeur, temps, nœuds, hits TT).
 
 ---
 
@@ -135,7 +136,7 @@ La fenêtre fait 900×650 au départ (800×600 au minimum). Le plateau est à ga
 - **Clic gauche** sur une intersection : poser une pierre. Si le coup est illégal (case occupée, double-trois), un message apparaît en bas du panneau.
 - Le dernier coup est marqué d'un point rouge.
 - En mode hotseat, le coup suggéré est affiché par un `?` semi-transparent.
-- Le jeu n'a pas de raccourcis clavier.
+- **Ctrl+Z** : annuler, **Ctrl+Y** (ou Ctrl+Shift+Z) : rétablir (voir [Bonus](#bonus)).
 
 **Panneau de droite, de haut en bas**
 - Joueur au trait (ou vainqueur en fin de partie).
@@ -147,6 +148,42 @@ La fenêtre fait 900×650 au départ (800×600 au minimum). Le plateau est à ga
 - Choix du **mode de jeu** et bouton **New Game**.
 
 Sur `main`, l'IA calcule dans le thread de l'interface, qui se fige donc pendant la réflexion (jusqu'à environ 450 ms). Le timer affiche la durée du dernier coup. Le calcul en arrière-plan avec un timer en direct est en cours dans la PR #25 (issue #14).
+
+---
+
+## Bonus
+
+Tout est dans `src/gui/` : le code de l'IA (`src/ai/`) et du plateau n'est pas modifié.
+
+**Annuler / rétablir** (boutons *Undo* / *Redo*, Ctrl+Z / Ctrl+Y)
+- L'historique complet des actions (pierres et choix de couleur des ouvertures swap) est gardé dans `gui/game.rs`. Annuler reconstruit la position en rejouant les actions depuis le plateau vide (au plus 361 coups), ce qui ne dépend que de `Board::make_move` et de `rules`.
+- En Humain vs IA, annuler revient au tour précédent de l'humain (en général 2 demi-coups). En IA vs IA, annuler ou rétablir met la partie en pause.
+- Les courbes (avantage, temps par coup) sont recalculées depuis l'historique et restent cohérentes.
+- Annuler pendant que l'IA réfléchit est sans risque : la recherche en cours est invalidée (numéro de génération) et son résultat est ignoré.
+
+**Difficulté** (section *Difficulty*)
+- Curseurs *max depth* (1 à 30) et *time (ms)*, appliqués aux IA de jeu à partir du coup suivant. Par défaut : 15 et 450 ms.
+- Le temps est borné à **500 ms** (limite obligatoire du sujet). Il faut cocher *Allow > 500 ms* pour aller au-delà, et un avertissement s'affiche alors. Le minimum est 100 ms : sous environ 50 ms, l'approfondissement itératif ne lance aucune itération.
+
+**Sauvegarde / chargement JSON** (section *Save / Load*)
+- Le fichier (par défaut `gomoku_save.json`, chemin modifiable dans le champ texte) contient le mode, la règle d'ouverture et la liste des actions :
+  ```json
+  {"format": "gomoku-save", "version": 1, "mode": "HumanVsAiWhite", "opening": "Swap2",
+   "actions": [{"Move": {"x": 9, "y": 9}}, {"Choose": "TakeBlack"}]}
+  ```
+- Au chargement, les actions sont rejouées et validées une par une. Un fichier absent, trop gros (> 1 Mo), mal formé ou contenant un coup illégal affiche un message d'erreur et la partie en cours n'est pas modifiée.
+
+**Règles d'ouverture** (liste *Opening rule*, change de partie)
+- **Standard** : aucune contrainte.
+- **Pro** : la 1ʳᵉ pierre noire est au centre, la 2ᵉ pierre noire (3ᵉ coup) est à au moins 3 intersections du centre, donc hors du carré central 5×5 (affiché en rouge). Blanc n'a pas de contrainte. Si l'IA propose un coup refusé, elle joue le meilleur coup légal selon une évaluation statique à 1 coup.
+- **Swap** : le joueur 1 pose 3 pierres (noire, blanche, noire), puis le joueur 2 choisit sa couleur. La partie reprend avec Blanc.
+- **Swap2** : comme Swap, mais le joueur 2 peut aussi poser 2 pierres de plus (blanche, noire) et laisser le joueur 1 choisir sa couleur.
+- Le joueur 1 est l'humain en *Human vs AI (AI = White)*, l'IA en *Human vs AI (AI = Black)*. Quand l'IA est le joueur 1, elle pose une ouverture fixe près du centre. Quand elle doit choisir, elle prend la couleur que l'heuristique favorise (`evaluate_position` Noir − Blanc). Elle ne choisit jamais « poser 2 pierres ».
+
+**Spectateur IA vs IA**
+- Pause / reprise, *Step* (une action pendant la pause) et délai entre deux coups (0 à 3 s).
+- Liste des derniers coups de l'IA avec l'évaluation de la recherche, la profondeur atteinte et le temps.
+- Le score de chaque coup racine (top-N) n'est pas affiché : la recherche ne l'expose pas, et l'ajouter demande de modifier `src/ai/minimax.rs`.
 
 ---
 
@@ -164,6 +201,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 - `src/rules_tests.rs` : captures dans les 8 directions (et les 8 à la fois), pas de capture pour 1 ou 3+ pierres, coup joué dans une position flanquée sans être capturé, victoire par 10 pierres capturées via de vrais coups, règle de capture en fin de partie dans les 4 directions (cassable, cassée, ignorée, adversaire à 4 paires), double-trois (`_XXX_`, `_X_XX_`, `_XX_X_` pour chaque position de la pierre jouée et chaque direction, formes bloquées, `O_XXX_O`, bords et coin, exception de capture), double-quatre légal, et `make_move` / `undo_move` qui restaurent exactement l'état (cases, captures, hash, caches, dernier coup) sur des parties aléatoires.
 - `src/ai_tests.rs` : relations d'ordre de l'heuristique (3 ouvert > 3 fermé, 4 ouvert > 4 fermé, double menace > menace simple, captures monotones, symétrie des couleurs), coups gagnants et menaces aux deux extrémités d'une ligne dans les 4 directions, IA contre joueur aléatoire (l'IA doit gagner toutes les parties), et le benchmark 100 coups.
 - `src/audit_tests.rs` contient des tests de régression de l'audit. Ceux qui échouent encore sont marqués `#[ignore = "issue #N: ..."]`.
+- `src/gui/` a ses propres tests, sans affichage : historique undo/redo, aller-retour JSON et fichiers invalides, règles d'ouverture, machine à états Swap/Swap2, et logique de l'application (invalidation des recherches, pause du spectateur, réglages).
 - **Benchmarks** : il n'y a pas de `cargo bench` / criterion (le crate est un binaire seul, cela demanderait d'extraire une bibliothèque). Les benchmarks sont des tests `#[ignore]` à lancer en release : `bench_100_moves_average_under_500ms` (auto-jeu de 100 coups avec les réglages de la GUI, temps moyen < 500 ms, avec log des temps, profondeurs et nœuds) et `bench_100_moves_min_depth_10` (même mesure, exige en plus une profondeur minimale ≥ 10). Ils restent ignorés car ils dépendent de la machine.
 
 La CI GitHub Actions (`.github/workflows/ci.yml`) tourne sur chaque PR et chaque push vers `main`, avec `RUSTFLAGS=-D warnings`. Elle vérifie rustfmt, clippy, `cargo test --all-targets --all-features` et `make` (plus la présence de l'exécutable `./Gomoku`).
@@ -210,9 +248,13 @@ src/
 │       ├── eval.rs      # evaluate_position, quick_move_score
 │       └── cache.rs     # Caches incrémentaux, make_move_with_caches
 └── gui/
-    ├── mod.rs           # GomokuApp (état), GameMode
-    ├── app.rs           # Boucle eframe::App::update
+    ├── mod.rs           # GomokuApp (état), GameMode, réglages IA, spectateur
+    ├── app.rs           # Boucle eframe::App::update, raccourcis clavier
+    ├── ai_worker.rs     # Recherche IA dans un thread, numéros de génération
+    ├── game.rs          # Historique des actions, undo/redo par rejeu
+    ├── opening.rs       # Règles d'ouverture (Standard, Pro, Swap, Swap2)
+    ├── save.rs          # Sauvegarde / chargement JSON
     ├── game_logic.rs    # Jouer un coup, déclencher l'IA, suggestions
     ├── board_renderer.rs# Dessin du plateau, clics
-    └── sidebar.rs       # Panneau latéral (timer, captures, courbes, debug, modes)
+    └── sidebar.rs       # Panneau latéral (timer, captures, courbes, debug, modes, bonus)
 ```

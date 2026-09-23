@@ -1350,6 +1350,8 @@ version = "1.0.0"
 dependencies = [
  "eframe",
  "rand",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

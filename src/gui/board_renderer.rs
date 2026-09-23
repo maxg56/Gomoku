@@ -2,6 +2,7 @@ use eframe::egui;
 
 use crate::board::*;
 
+use super::opening::{OpeningRule, CENTER, PRO_MIN_DISTANCE};
 use super::{GameMode, GomokuApp};
 
 impl GomokuApp {
@@ -17,6 +18,7 @@ impl GomokuApp {
         let rect = response.rect;
 
         self.draw_background(&painter, rect, board_size, padding, cell_size);
+        self.draw_pro_zone(&painter, rect, padding, cell_size);
         self.draw_suggestion(&painter, rect, padding, cell_size);
         self.draw_stones(&painter, rect, padding, cell_size);
         self.handle_click(&response, rect, padding, cell_size);
@@ -105,6 +107,32 @@ impl GomokuApp {
         }
     }
 
+    /// Pro rule: outline the forbidden central square for Black's 2nd stone.
+    fn draw_pro_zone(
+        &self,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        padding: f32,
+        cell_size: f32,
+    ) {
+        if self.game.rule() != OpeningRule::Pro || self.game.board.move_count != 2 {
+            return;
+        }
+        let lo = (CENTER - (PRO_MIN_DISTANCE - 1)) as f32 - 0.5;
+        let hi = (CENTER + (PRO_MIN_DISTANCE - 1)) as f32 + 0.5;
+        let to_pos = |c: f32| rect.min.x + padding + c * cell_size;
+        let to_pos_y = |c: f32| rect.min.y + padding + c * cell_size;
+        let zone = egui::Rect::from_min_max(
+            egui::pos2(to_pos(lo), to_pos_y(lo)),
+            egui::pos2(to_pos(hi), to_pos_y(hi)),
+        );
+        painter.rect_filled(
+            zone,
+            2.0,
+            egui::Color32::from_rgba_unmultiplied(200, 40, 40, 40),
+        );
+    }
+
     fn draw_suggestion(
         &self,
         painter: &egui::Painter,
@@ -115,13 +143,13 @@ impl GomokuApp {
         let Some((sx, sy)) = self.suggested_move else {
             return;
         };
-        if self.mode != GameMode::HumanVsHuman || self.game_over {
+        if self.mode != GameMode::HumanVsHuman || self.game.is_over() {
             return;
         }
 
         let cx = rect.min.x + padding + sx as f32 * cell_size;
         let cy = rect.min.y + padding + sy as f32 * cell_size;
-        let suggest_color = match self.board.turn {
+        let suggest_color = match self.game.board.turn {
             Cell::Black => egui::Color32::from_rgba_premultiplied(20, 20, 20, 80),
             Cell::White => egui::Color32::from_rgba_premultiplied(200, 200, 200, 80),
             _ => egui::Color32::TRANSPARENT,
@@ -140,7 +168,7 @@ impl GomokuApp {
         let stone_radius = cell_size * 0.42;
         for y in 0..BOARD_SIZE {
             for x in 0..BOARD_SIZE {
-                let cell = self.board.cells[y][x];
+                let cell = self.game.board.cells[y][x];
                 if cell == Cell::Empty {
                     continue;
                 }
@@ -167,7 +195,7 @@ impl GomokuApp {
                 );
 
                 // Last move highlight
-                if self.board.last_move == Some((x, y)) {
+                if self.game.board.last_move == Some((x, y)) {
                     let highlight = match cell {
                         Cell::Black => egui::Color32::from_rgb(255, 80, 80),
                         Cell::White => egui::Color32::from_rgb(255, 0, 0),
@@ -186,8 +214,14 @@ impl GomokuApp {
         padding: f32,
         cell_size: f32,
     ) {
-        // Clicks are ignored while the AI is to move / searching.
-        if !response.clicked() || self.game_over || self.should_ai_play() || self.ai_thinking() {
+        // Clicks are ignored while the AI is to move / searching, and while
+        // a swap colour choice is pending (made with the sidebar buttons).
+        if !response.clicked()
+            || self.game.is_over()
+            || self.should_ai_play()
+            || self.ai_thinking()
+            || self.game.opening.is_choosing()
+        {
             return;
         }
         let Some(pointer) = response.interact_pointer_pos() else {
@@ -202,7 +236,7 @@ impl GomokuApp {
         if bx >= 0 && bx < BOARD_SIZE as i32 && by >= 0 && by < BOARD_SIZE as i32 {
             let bx = bx as usize;
             let by = by as usize;
-            if self.board.cells[by][bx] == Cell::Empty {
+            if self.game.board.cells[by][bx] == Cell::Empty {
                 self.play_move(bx, by);
             }
         }

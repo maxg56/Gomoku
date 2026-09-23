@@ -4,7 +4,31 @@ use crate::ai::heuristic;
 use crate::board::*;
 
 use super::ai_worker::AiSlot;
-use super::{GameMode, GomokuApp};
+use super::game::Action;
+use super::opening::{OpeningRule, Phase, SwapChoice};
+use super::{
+    GameMode, GomokuApp, MANDATORY_LIMIT_MS, MAX_DEPTH_LIMIT, MAX_TIME_LIMIT_MS, MIN_TIME_LIMIT_MS,
+};
+
+/// Number of recent AI moves listed in the spectator panel.
+const SPECTATOR_ROWS: usize = 8;
+
+/// Board coordinate in the usual `A1`–`T19` notation (no `I`).
+pub(super) fn coord_name(x: usize, y: usize) -> String {
+    let c = if x >= 8 { x + 1 } else { x };
+    format!("{}{}", (b'A' + c as u8) as char, BOARD_SIZE - y)
+}
+
+/// Search score, with forced wins/losses shown as such.
+fn fmt_score(score: i32) -> String {
+    if score >= i32::MAX / 4 {
+        String::from("win")
+    } else if score <= i32::MIN / 4 {
+        String::from("loss")
+    } else {
+        score.to_string()
+    }
+}
 
 impl GomokuApp {
     pub(super) fn draw_sidebar(&mut self, ui: &mut egui::Ui) {
@@ -12,24 +36,37 @@ impl GomokuApp {
         ui.separator();
 
         self.draw_turn_indicator(ui);
+        self.draw_opening_panel(ui);
         ui.separator();
         self.draw_captures(ui);
         ui.separator();
         self.draw_ai_timer(ui);
         ui.separator();
+        self.draw_history_controls(ui);
+        ui.separator();
+        if self.mode == GameMode::AIVsAI {
+            self.draw_spectator_panel(ui);
+            ui.separator();
+        }
         self.draw_advantage_curve(ui);
         ui.separator();
         self.draw_timer_sparkline(ui);
         ui.separator();
+        self.draw_difficulty(ui);
+        ui.separator();
         self.draw_debug_panel(ui);
         ui.separator();
         self.draw_mode_selector(ui);
+        ui.separator();
+        self.draw_opening_selector(ui);
         ui.separator();
 
         if ui.button("New Game").clicked() {
             self.reset();
         }
 
+        ui.separator();
+        self.draw_save_load(ui);
         ui.separator();
 
         if !self.status_message.is_empty() {
@@ -38,19 +75,19 @@ impl GomokuApp {
     }
 
     fn draw_turn_indicator(&self, ui: &mut egui::Ui) {
-        if self.game_over {
+        if self.game.is_over() {
             let winner_text = egui::RichText::new(&self.status_message)
                 .color(egui::Color32::from_rgb(255, 200, 0))
                 .strong()
                 .size(16.0);
             ui.label(winner_text);
         } else {
-            let turn_text = match self.board.turn {
+            let turn_text = match self.game.board.turn {
                 Cell::Black => "Black's turn",
                 Cell::White => "White's turn",
                 _ => "",
             };
-            let stone_color = match self.board.turn {
+            let stone_color = match self.game.board.turn {
                 Cell::Black => egui::Color32::from_rgb(20, 20, 20),
                 Cell::White => egui::Color32::from_rgb(220, 220, 220),
                 _ => egui::Color32::GRAY,
@@ -59,7 +96,7 @@ impl GomokuApp {
                 let (resp, painter) =
                     ui.allocate_painter(egui::Vec2::new(16.0, 16.0), egui::Sense::hover());
                 painter.circle_filled(resp.rect.center(), 7.0, stone_color);
-                if self.board.turn == Cell::White {
+                if self.game.board.turn == Cell::White {
                     painter.circle_stroke(
                         resp.rect.center(),
                         7.0,
@@ -75,18 +112,18 @@ impl GomokuApp {
         ui.label(egui::RichText::new("Captures").strong());
         ui.horizontal(|ui| {
             ui.label("Black:");
-            let black_cap = self.board.black_captures as f32 / 5.0;
+            let black_cap = self.game.board.black_captures as f32 / 5.0;
             ui.add(
                 egui::ProgressBar::new(black_cap)
-                    .text(format!("{}/5 pairs", self.board.black_captures)),
+                    .text(format!("{}/5 pairs", self.game.board.black_captures)),
             );
         });
         ui.horizontal(|ui| {
             ui.label("White:");
-            let white_cap = self.board.white_captures as f32 / 5.0;
+            let white_cap = self.game.board.white_captures as f32 / 5.0;
             ui.add(
                 egui::ProgressBar::new(white_cap)
-                    .text(format!("{}/5 pairs", self.board.white_captures)),
+                    .text(format!("{}/5 pairs", self.game.board.white_captures)),
             );
         });
     }
@@ -124,6 +161,13 @@ impl GomokuApp {
                 }
                 // AI to move but its search has not started yet (e.g. waiting
                 // for the AI instance to come back from a stale search).
+                None if self.should_ai_play() && !self.spectator_gate() => {
+                    ui.label(if self.spectator.paused {
+                        "Paused"
+                    } else {
+                        "Waiting…"
+                    });
+                }
                 None if self.should_ai_play() => {
                     ui.spinner();
                     ui.label("Thinking…");
@@ -132,10 +176,12 @@ impl GomokuApp {
             }
         });
         ui.label(format!(
-            "Depth: {} | Nodes: {}",
-            self.ai_depth_reached, self.ai_nodes
+            "Depth: {} | Nodes: {} | Eval: {}",
+            self.ai_depth_reached,
+            self.ai_nodes,
+            fmt_score(self.ai_score)
         ));
-        ui.label(format!("Move #{}", self.board.move_count));
+        ui.label(format!("Move #{}", self.game.board.move_count));
     }
 
     fn draw_debug_panel(&mut self, ui: &mut egui::Ui) {
@@ -166,7 +212,7 @@ impl GomokuApp {
         // Threats
         ui.label(egui::RichText::new("Threats").strong());
         for (name, player) in [("Black", Cell::Black), ("White", Cell::White)] {
-            let t = heuristic::count_threats(&self.board, player);
+            let t = heuristic::count_threats(&self.game.board, player);
             ui.label(format!(
                 "{}: {} open-3, {} open-4, {} closed-4",
                 name, t.threes_open, t.fours_open, t.fours_closed
@@ -175,12 +221,201 @@ impl GomokuApp {
 
         // Suggested move
         if let Some((sx, sy)) = self.suggested_move {
-            let col_char = {
-                let c = if sx >= 8 { sx + 1 } else { sx };
-                (b'A' + c as u8) as char
-            };
-            ui.label(format!("Suggestion: {}{}", col_char, BOARD_SIZE - sy));
+            ui.label(format!("Suggestion: {}", coord_name(sx, sy)));
         }
+    }
+
+    /// Opening status (swap phases) and colour-choice buttons.
+    fn draw_opening_panel(&mut self, ui: &mut egui::Ui) {
+        if self.game.is_over() {
+            return;
+        }
+        let actor = self.game.actor();
+        let who = self.side_label(actor);
+        match self.game.opening.phase {
+            Phase::Placing { remaining, .. } => {
+                let color = if self.game.board.turn == Cell::Black {
+                    "Black"
+                } else {
+                    "White"
+                };
+                ui.label(format!(
+                    "{} opening: {} places a {} stone ({} left)",
+                    self.game.rule().name(),
+                    who,
+                    color,
+                    remaining
+                ));
+            }
+            Phase::Choosing {
+                allow_place_two, ..
+            } => {
+                ui.label(
+                    egui::RichText::new(format!("{} chooses a colour", who))
+                        .strong()
+                        .color(egui::Color32::from_rgb(255, 200, 0)),
+                );
+                if self.mode.side_is_ai(actor) {
+                    return;
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Play Black").clicked() {
+                        self.choose(SwapChoice::TakeBlack);
+                    }
+                    if ui.button("Play White").clicked() {
+                        self.choose(SwapChoice::TakeWhite);
+                    }
+                    if allow_place_two && ui.button("Place 2 more").clicked() {
+                        self.choose(SwapChoice::PlaceTwo);
+                    }
+                });
+            }
+            Phase::Done => {
+                if matches!(self.game.rule(), OpeningRule::Swap | OpeningRule::Swap2) {
+                    let first = self.game.opening.black_side;
+                    ui.label(format!(
+                        "Black: {} | White: {}",
+                        self.side_label(first),
+                        self.side_label(first.other())
+                    ));
+                } else if self.game.rule() == OpeningRule::Pro && self.game.board.move_count == 2 {
+                    ui.label("Pro: Black's 2nd stone must be outside the red 5×5 square");
+                }
+            }
+        }
+    }
+
+    fn draw_history_controls(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(self.game.can_undo(), egui::Button::new("⟲ Undo"))
+                .on_hover_text("Ctrl+Z")
+                .clicked()
+            {
+                self.undo();
+            }
+            if ui
+                .add_enabled(self.game.can_redo(), egui::Button::new("⟳ Redo"))
+                .on_hover_text("Ctrl+Y / Ctrl+Shift+Z")
+                .clicked()
+            {
+                self.redo();
+            }
+            ui.label(format!("{} actions", self.game.entries().len()));
+        });
+    }
+
+    /// AI vs AI: pause / step / speed and the recent search results.
+    fn draw_spectator_panel(&mut self, ui: &mut egui::Ui) {
+        ui.label(egui::RichText::new("Spectator").strong());
+        ui.horizontal(|ui| {
+            let label = if self.spectator.paused {
+                "▶ Resume"
+            } else {
+                "⏸ Pause"
+            };
+            if ui.button(label).clicked() {
+                self.spectator.paused = !self.spectator.paused;
+            }
+            if ui
+                .add_enabled(self.spectator.paused, egui::Button::new("Step"))
+                .clicked()
+            {
+                self.spectator.step = true;
+            }
+        });
+        ui.add(
+            egui::Slider::new(&mut self.spectator.delay_ms, 0..=3000)
+                .text("delay (ms)")
+                .step_by(50.0),
+        );
+
+        ui.label("Recent AI moves (move, eval, depth, time):");
+        let rows: Vec<String> = self
+            .game
+            .entries()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| match (e.action, e.info.search) {
+                (Action::Move { x, y }, Some(s)) => Some(format!(
+                    "{:>3}. {:<4} {:>8}  d{:<2} {:>4} ms",
+                    i + 1,
+                    coord_name(x, y),
+                    fmt_score(s.score),
+                    s.depth,
+                    e.info.ai_ms
+                )),
+                _ => None,
+            })
+            .rev()
+            .take(SPECTATOR_ROWS)
+            .collect();
+        for row in rows {
+            ui.monospace(row);
+        }
+        ui.weak("Per-root-move scores are not exposed by the search yet.");
+    }
+
+    fn draw_difficulty(&mut self, ui: &mut egui::Ui) {
+        ui.label(egui::RichText::new("Difficulty").strong());
+        ui.add(
+            egui::Slider::new(&mut self.settings.max_depth, 1..=MAX_DEPTH_LIMIT).text("max depth"),
+        );
+        let max_ms = if self.settings.allow_over_limit {
+            MAX_TIME_LIMIT_MS
+        } else {
+            MANDATORY_LIMIT_MS
+        };
+        ui.add(
+            egui::Slider::new(&mut self.settings.time_limit_ms, MIN_TIME_LIMIT_MS..=max_ms)
+                .text("time (ms)")
+                .step_by(10.0),
+        );
+        if ui
+            .checkbox(
+                &mut self.settings.allow_over_limit,
+                format!("Allow > {} ms", MANDATORY_LIMIT_MS),
+            )
+            .changed()
+            && !self.settings.allow_over_limit
+        {
+            self.settings.time_limit_ms = self.settings.time_limit_ms.min(MANDATORY_LIMIT_MS);
+        }
+        if self.settings.allow_over_limit && self.settings.time_limit_ms > MANDATORY_LIMIT_MS {
+            ui.colored_label(
+                egui::Color32::from_rgb(255, 80, 80),
+                "Above the mandatory 500 ms limit!",
+            );
+        } else {
+            ui.weak("Limited to 500 ms (mandatory average). Applies from the next AI move.");
+        }
+    }
+
+    fn draw_opening_selector(&mut self, ui: &mut egui::Ui) {
+        ui.label(egui::RichText::new("Opening rule").strong());
+        let mut rule = self.rule;
+        egui::ComboBox::from_id_salt("opening_rule")
+            .selected_text(rule.name())
+            .show_ui(ui, |ui| {
+                for r in OpeningRule::ALL {
+                    ui.selectable_value(&mut rule, r, r.name());
+                }
+            });
+        // Changing the rule starts a new game.
+        self.set_rule(rule);
+    }
+
+    fn draw_save_load(&mut self, ui: &mut egui::Ui) {
+        ui.label(egui::RichText::new("Save / Load (JSON)").strong());
+        ui.add(egui::TextEdit::singleline(&mut self.save_path).hint_text("file path"));
+        ui.horizontal(|ui| {
+            if ui.button("Save").clicked() {
+                self.save_game();
+            }
+            if ui.button("Load").clicked() {
+                self.load_game();
+            }
+        });
     }
 
     fn draw_advantage_curve(&self, ui: &mut egui::Ui) {
