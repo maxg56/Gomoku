@@ -1,8 +1,8 @@
 # Gomoku
 
-IA de Gomoku en Rust (projet 42) : plateau 19×19, captures de paires, interdiction du double-trois, règle de capture en fin de partie. L'IA utilise un minimax avec élagage alpha-bêta et approfondissement itératif. Elle a un budget de 450 ms par coup. L'interface graphique est faite avec `eframe`/`egui`.
+IA de Gomoku en Rust (projet 42) : plateau 19×19, captures de paires, interdiction du double-trois, règle de capture en fin de partie. L'IA utilise un minimax alpha-bêta (PVS) avec approfondissement itératif et table de transposition, avec un budget de 450 ms par coup. Elle atteint une profondeur ≥ 10 à chaque coup du benchmark d'auto-jeu (voir [Performances](#performances)). L'interface graphique est faite avec `eframe`/`egui`, et l'IA calcule dans un thread à part.
 
-> Ce README décrit le code de `main`. Les limites connues sont signalées dans le texte avec le numéro de l'issue GitHub qui les suit.
+Le document de préparation à la soutenance est dans [`docs/DEFENSE.md`](docs/DEFENSE.md). Il détaille l'algorithme de recherche, chaque terme et chaque poids de l'heuristique, et les algorithmes des règles.
 
 ---
 
@@ -15,10 +15,8 @@ IA de Gomoku en Rust (projet 42) : plateau 19×19, captures de paires, interdict
 - [Interface graphique](#interface-graphique)
 - [Bonus](#bonus)
 - [Tests et CI](#tests-et-ci)
-- [Mesurer les performances](#mesurer-les-performances)
+- [Performances](#performances)
 - [Arborescence](#arborescence)
-
-Le document de préparation à la soutenance est dans [`docs/DEFENSE.md`](docs/DEFENSE.md).
 
 ---
 
@@ -37,94 +35,89 @@ make re         # fclean + all
 cargo run --release   # équivalent sans passer par le Makefile
 ```
 
-Le binaire s'appelle **`Gomoku`** (`[[bin]]` dans `Cargo.toml`). Le profil release active `opt-level = 3`, `lto = true` et `codegen-units = 1`.
+Le binaire s'appelle **`Gomoku`** (`[[bin]]` dans `Cargo.toml`). Le Makefile ne recompile que si un fichier de `src/`, `Cargo.toml` ou `Cargo.lock` a changé, et respecte `CARGO_TARGET_DIR`. Le profil release active `opt-level = 3`, `lto = true` et `codegen-units = 1`.
 
-Dépendances (`Cargo.toml`) : `eframe 0.31` (egui n'est pas une dépendance directe, il est réexporté par `eframe::egui`), `rand 0.8` pour les clés Zobrist, et `serde` / `serde_json` pour la sauvegarde des parties. La feature cargo `debug` (`cargo run --release --features debug`) affiche sur stderr les statistiques de chaque recherche (profondeur, temps, nœuds, hits TT).
+Dépendances (`Cargo.toml`) :
+
+| Crate | Usage |
+|---|---|
+| `eframe 0.31` | Fenêtre et interface (egui est réexporté par `eframe::egui`, ce n'est pas une dépendance directe) |
+| `rand 0.8` | Clés Zobrist aléatoires ; parties aléatoires dans les tests |
+| `serde` (derive) / `serde_json` | Sauvegarde et chargement des parties en JSON |
+
+Il n'y a **ni `rayon` ni parallélisme** dans la recherche. La feature cargo `debug` (`cargo run --release --features debug`) affiche sur stderr une ligne par recherche : profondeur, temps, nœuds, hits TT.
 
 ---
 
 ## Modes de jeu
 
-On choisit le mode dans le panneau de droite. Changer de mode relance une partie. **Noir commence toujours.**
+On choisit le mode dans le panneau de droite. Changer de mode relance une partie. Sur le plateau, **Noir pose toujours la première pierre** (les ouvertures Swap/Swap2 changent seulement quel joueur a quelle couleur).
 
 | Mode | Description |
 |---|---|
-| **Human vs AI (AI = White)** | Mode par défaut au lancement. L'humain joue Noir et l'IA répond automatiquement. |
-| **Human vs AI (AI = Black)** | L'IA ouvre la partie. |
-| **Human vs Human** (hotseat) | Deux joueurs sur la même machine. Après chaque coup, une IA de suggestion (profondeur max 8, 200 ms) propose un coup au joueur suivant. Il s'affiche sur le plateau par un `?`. |
-| **AI vs AI** | Deux instances d'IA indépendantes jouent l'une contre l'autre. Ce mode sert au debug et au réglage de l'heuristique. |
+| **Human vs AI (AI = White)** | Mode par défaut au lancement. L'humain est le premier joueur (Noir en Standard/Pro) et l'IA répond automatiquement. |
+| **Human vs AI (AI = Black)** | L'IA est le premier joueur et ouvre la partie. |
+| **Human vs Human** (hotseat) | Deux joueurs sur la même machine. Après chaque coup, une IA de suggestion (profondeur max 8, 200 ms) propose un coup au joueur suivant, affiché sur le plateau par un `?` semi-transparent. |
+| **AI vs AI** | Deux instances d'IA indépendantes jouent l'une contre l'autre, avec les contrôles du mode spectateur (pause, pas à pas, délai). |
 
 ---
 
 ## Règles implémentées
 
-Le code des règles est dans `src/board.rs` (pose, captures) et `src/rules.rs` (validité des coups, victoire).
+Le code des règles est dans `src/board.rs` (pose, captures, hash) et `src/rules.rs` (validité des coups, victoire).
 
 ### Victoire
 
-- **Alignement** : 5 pierres consécutives ou plus, horizontalement, verticalement ou en diagonale.
+- **Alignement** : 5 pierres consécutives ou plus, horizontalement, verticalement ou en diagonale, sous réserve de la règle de capture en fin de partie.
 - **Captures** : 5 paires capturées (10 pierres) donnent la victoire immédiatement.
+- **Nulle** : plateau plein (ou plus aucun coup légal) sans vainqueur.
 
 ### Captures
 
 - Poser une pierre qui encadre **exactement deux** pierres adverses (`X O O X`) les retire du plateau, dans les 8 directions. Un seul coup peut capturer plusieurs paires.
 - Une pierre seule ou 3 pierres adverses ou plus ne sont pas capturables.
-- **On peut jouer dans une position encadrée sans être capturé.** Si l'on pose une pierre qui complète soi-même `X O O X` (on est `O`), rien n'est capturé. `find_captures` ne cherche que les captures faites *par* le joueur qui pose. C'est ce que dit le sujet 42.
+- **On peut jouer dans une position encadrée sans être capturé** : si l'on pose soi-même la pierre qui forme `X O O X` (on est `O`), rien n'est capturé. Seules les captures faites *par* le joueur qui pose sont cherchées (`Board::capture_mask`). C'est ce que dit le sujet.
 
 ### Règle de capture en fin de partie
 
-Elle est implémentée dans `check_victory` (`src/rules.rs`). Quand le joueur qui vient de jouer aligne 5 pierres :
+Un alignement de 5 ne gagne que si l'adversaire ne peut pas le casser en capturant une paire au coup suivant.
 
-1. Pour chaque pierre de l'alignement, on vérifie si l'adversaire peut la capturer au coup suivant (`Board::is_capturable`).
-2. Si retirer une de ces pierres casse l'alignement, la victoire n'est pas accordée et la partie continue. L'adversaire doit casser la ligne.
-3. Si l'adversaire a déjà 4 paires, cette capture serait sa 5ᵉ. **L'adversaire gagne alors par capture.**
+- **Dans la GUI** (`check_victory`) : si une pierre de l'alignement est capturable et que la retirer casse l'alignement, la partie continue. L'adversaire doit **jouer** la capture. S'il la joue et que c'est sa 5ᵉ paire (il en avait déjà 4), il gagne par capture. S'il joue autre chose, l'alignement est toujours là et gagne au coup suivant. **On n'accorde jamais la victoire à l'adversaire à 4 paires tant que la capture n'est pas jouée.**
+- **Dans la recherche** (`check_victory_fast`) : un 5 formé par le dernier coup ne gagne que s'il contient 5 pierres consécutives non capturables. Sinon la recherche continue : au nœud suivant, seules les captures qui cassent le 5 (ou qui font la 5ᵉ paire) sont générées ; si le 5 est encore là au coup d'après (`prev_move`), il gagne.
 
-Limites connues (#13) :
-- Au point 3, la victoire est accordée tout de suite, sans que la capture soit jouée.
-- La recherche de l'IA utilise `check_victory_fast`, qui ignore cette règle : dans l'arbre, un 5 cassable compte comme une victoire.
+### Double-trois interdit, double-quatre légal
 
-### Double-trois interdit
-
-- Un **free-three** est un trois qui, s'il n'est pas bloqué, devient un quatre ouvert. On le détecte avec 4 motifs de 6 cases : `_ _XXX_`, `_XXX_ _`, `_X_XX_`, `_XX_X_` (constante `FREE_THREES` dans `src/board.rs`).
-- Un coup qui crée **deux free-threes** dans deux directions différentes est interdit. L'algorithme est détaillé dans [`docs/DEFENSE.md`](docs/DEFENSE.md#3-détection-du-double-trois).
+- Un **free-three** est un trois qui, s'il n'est pas bloqué, devient un quatre ouvert `_XXXX_`. On le détecte avec 4 motifs de 6 cases : `__XXX_`, `_XXX__`, `_X_XX_`, `_XX_X_` (constante `FREE_THREES` dans `src/board.rs`).
+- Un coup est interdit s'il crée **deux free-threes dans deux directions différentes**. Seules les fenêtres de 6 cases **qui contiennent la pierre jouée** sont testées : un free-three déjà présent ailleurs sur la ligne ne compte pas. L'algorithme est détaillé dans [`docs/DEFENSE.md`](docs/DEFENSE.md#3-détection-du-double-trois).
 - **Exception** : un coup qui capture une paire est toujours légal, même s'il forme un double-trois.
-- Limite connue (#9) : la fenêtre de recherche peut compter un free-three qui existait déjà et qui ne passe pas par le coup joué.
-
-### Double-quatre
-
-Le sujet n'interdit que le double-trois : **le double-quatre est légal**. Sur `main`, `is_valid_move` le refuse encore (`is_double_four_move`). La correction est suivie par #8 et le test `audit_double_four_forbidden` est `#[ignore]` en attendant.
+- Le sujet n'interdit que le double-trois : **le double-quatre et le quatre-trois sont légaux**.
 
 ---
 
 ## Architecture de l'IA
 
-Le code est dans `src/ai/`. L'explication détaillée, avec les poids de l'heuristique, est dans [`docs/DEFENSE.md`](docs/DEFENSE.md).
+Le code est dans `src/ai/`. L'explication détaillée, avec tous les poids, est dans [`docs/DEFENSE.md`](docs/DEFENSE.md).
 
 | Fichier | Rôle |
 |---|---|
-| `minimax.rs` | `MinimaxAI` : approfondissement itératif, fenêtres d'aspiration, minimax alpha-bêta en PVS, null-move pruning, killer moves, history heuristic, recherche de quiescence |
-| `transposition.rs` | Table de transposition à taille fixe (2²² entrées de 24 octets, ≈ 96 Mo), indexée par hash Zobrist |
-| `move_gen.rs` | Génération et tri des coups candidats |
-| `heuristic/patterns.rs` | Table de 243 motifs (fenêtres de 5 cases en base 3) et scores d'alignement |
-| `heuristic/eval.rs` | `evaluate_position` (évaluation complète) et `quick_move_score` (score rapide d'un coup, utilisé pour le tri) |
-| `heuristic/cache.rs` | Caches incrémentaux (score des motifs, pierres capturables, menaces), mis à jour par `make_move_with_caches` |
+| `minimax.rs` | `MinimaxAI` : approfondissement itératif, fenêtres d'aspiration, alpha-bêta en PVS, null-move pruning, coup TT en premier, killer moves, history heuristic, quiescence, drapeau d'abandon |
+| `transposition.rs` | Table de transposition de 2²⁰ entrées de 24 octets (≈ 24 Mo), allouée au premier usage, avec génération (âge) pour le remplacement |
+| `move_gen.rs` | Génération des coups en une passe : sondes par case sur des masques de bits, ensembles prioritaires, largeur des coups calmes (10 à la racine, 8 en dessous) |
+| `lines.rs` | Masques de bits par ligne (`u32` par couleur, direction et ligne) : lecture en un décalage des 11 cases autour d'une case, captures, free-three, score rapide |
+| `move_gen_reference.rs` | Ancien générateur, gardé tel quel comme oracle de test (compilé seulement en test) |
+| `heuristic/patterns.rs` | Évaluation d'une ligne entière en masques de bits : score positionnel par fenêtres de 5, classe de menace par ligne (cinq, quatre ouvert, quatre, trois ouvert) |
+| `heuristic/eval.rs` | `evaluate_position` : combinaison des menaces selon le joueur au trait, captures, échelle des scores |
+| `heuristic/cache.rs` | Caches incrémentaux (score positionnel, menaces, pierres capturables) mis à jour par `make_move_with_caches` |
 
 La recherche en bref :
 
-- **Approfondissement itératif** de la profondeur 1 à `max_depth` (15 pour l'IA de jeu). La recherche s'arrête quand le budget de temps (450 ms) est presque écoulé. On garde le meilleur coup de la dernière profondeur **terminée**.
-- **Alpha-bêta** en variante PVS (fenêtre nulle puis re-recherche), avec **fenêtres d'aspiration** (±50, doublées jusqu'à 2000).
-- **Table de transposition** : clé Zobrist sur 64 bits et second hash Zobrist indépendant pour vérifier les collisions. La table stocke la borne (exacte, inférieure, supérieure) et le meilleur coup. Elle n'est pas vidée entre deux coups.
-- **Ordre des coups** : le coup de la TT d'abord, puis 2 killer moves par profondeur, puis le reste trié par history heuristic.
-- **Null-move pruning** (R = 2) et **quiescence** (3 plis au plus, captures et quatres uniquement, 5 meilleurs coups).
-- **Génération de coups** : cases vides à distance ≤ 2 d'une pierre, coups illégaux filtrés. On cherche par priorité les coups gagnants, puis le blocage d'un 5 adverse, puis les quatres (les siens et ceux de l'adversaire), puis ses propres trois (les 5 meilleurs). S'il n'y en a pas, on garde les 10 meilleurs candidats selon un score tactique.
-- **Heuristique** : motifs d'alignement (fenêtres de 5), paires capturées, pierres capturables, menaces (quatres ouverts ou fermés, trois ouverts), bonus pour les doubles menaces et pénalités défensives. Les scores sont maintenus **incrémentalement** : seules les lignes autour du dernier coup sont recalculées.
-
-Limites connues :
-- Profondeur ≥ 10 pas toujours atteinte en 450 ms en ouverture et en milieu de partie (#10).
-- Caches incrémentaux faux après une capture (#11).
-- La clé TT ne tient compte ni des captures ni du joueur au trait, et un timeout pollue la table (#12).
-- Chaque `MinimaxAI` alloue sa propre TT. La GUI en crée 4, soit environ 384 Mo (#15).
-- La recherche n'est pas parallélisée.
+- **Approfondissement itératif** de la profondeur 1 à `max_depth` (15 pour l'IA de jeu) avec un budget de **450 ms**. On ne commence pas une nouvelle profondeur s'il reste moins de **50 ms**. Une profondeur interrompue est abandonnée : on garde le coup de la dernière profondeur **terminée**.
+- **Alpha-bêta en PVS** (fenêtre nulle puis re-recherche) et **fenêtres d'aspiration** (±50, doublées jusqu'à 2000 puis fenêtre complète).
+- **Table de transposition** : deux hash Zobrist 64 bits indépendants (index + vérification), qui incluent les **compteurs de captures**. La clé est modifiée par un XOR constant quand l'IA cherche pour Blanc, pour qu'une même instance utilisée pour les deux couleurs ne relise jamais une entrée écrite pour l'autre. Un nœud dont la recherche a été coupée par le temps n'est **jamais stocké** (drapeau `aborted`). La table n'est pas vidée entre deux coups ; un compteur de génération fait remplacer en priorité les entrées anciennes.
+- **Ordre des coups** : le coup de la TT est cherché **avant** de générer les autres (une coupure dessus évite la génération), puis 2 killer moves, puis le reste trié par history heuristic.
+- **Null-move pruning** (R = 2) et **quiescence** (3 plis au plus, captures et quatres, 5 meilleurs coups).
+- **Génération de coups** en une passe : cases vides à distance ≤ 2 d'une pierre, coups illégaux jamais générés. Ensembles par priorité : casser un 5 adverse cassable, gagner, bloquer un gain adverse, quatres (les siens et ceux de l'adversaire), ses 5 meilleurs trois, sinon les meilleurs coups calmes : **10 à la racine, 8 en dessous**. Cette réduction de largeur est ce qui permet d'atteindre la profondeur 10 obligatoire ; les coups forcés ne sont jamais coupés.
+- **Heuristique** évaluée ligne par ligne et du point de vue du **joueur au trait** : une menace n'a pas la même valeur selon qui joue. Échelle : 1 000 000 (5 incassable ou 5 paires), 500 000 (gain au prochain coup), 400 000 (menace imparable), 60 000 (menace gagnante au tempo), puis termes statiques (menaces à parer, captures, score positionnel). Les scores sont maintenus **incrémentalement** : seules les lignes qui passent par une case modifiée sont réévaluées.
 
 ---
 
@@ -132,97 +125,110 @@ Limites connues :
 
 La fenêtre fait 900×650 au départ (800×600 au minimum). Le plateau est à gauche et le panneau d'informations à droite.
 
+L'IA ne calcule **jamais dans le thread de l'interface** : chaque recherche part dans un thread (`gui/ai_worker.rs`) qui rend l'IA et le résultat par un canal. L'interface reste fluide et se redessine environ toutes les 16 ms pendant la réflexion. Un numéro de génération rend obsolète une recherche lancée avant un changement de partie (nouvelle partie, undo, chargement, changement de mode) : son résultat est ignoré.
+
 **Plateau**
-- **Clic gauche** sur une intersection : poser une pierre. Si le coup est illégal (case occupée, double-trois), un message apparaît en bas du panneau.
+- **Clic gauche** sur une intersection : poser une pierre. Un coup illégal (case occupée, double-trois, contrainte d'ouverture) affiche un message dans le panneau.
 - Le dernier coup est marqué d'un point rouge.
 - En mode hotseat, le coup suggéré est affiché par un `?` semi-transparent.
-- **Ctrl+Z** : annuler, **Ctrl+Y** (ou Ctrl+Shift+Z) : rétablir (voir [Bonus](#bonus)).
+- En ouverture Pro, la zone interdite pour la 2ᵉ pierre noire est encadrée en rouge.
 
-**Panneau de droite, de haut en bas**
+**Raccourcis clavier** : **Ctrl+Z** annuler, **Ctrl+Y** ou **Ctrl+Shift+Z** rétablir (désactivés quand un champ texte a le focus).
+
+**Panneau de droite**
 - Joueur au trait (ou vainqueur en fin de partie).
-- **Captures** : barre de progression `n/5 pairs` pour chaque joueur.
-- **AI Timer** : durée du dernier calcul de l'IA en ms. La couleur est verte sous 300 ms, orange jusqu'à 500 ms, rouge au-delà. En dessous : profondeur atteinte, nœuds explorés et numéro du coup.
-- **Advantage** : courbe de l'évaluation heuristique (Noir − Blanc) au fil de la partie.
-- **AI Time / move** : historique des temps de calcul, avec une ligne de repère à 500 ms.
-- **Debug mode** (case à cocher) : score heuristique de chaque joueur, avantage, trois ouverts, quatres ouverts et quatres fermés détectés, coup suggéré en coordonnées `A1`–`T19` (sans la lettre I).
-- Choix du **mode de jeu** et bouton **New Game**.
-
-Sur `main`, l'IA calcule dans le thread de l'interface, qui se fige donc pendant la réflexion (jusqu'à environ 450 ms). Le timer affiche la durée du dernier coup. Le calcul en arrière-plan avec un timer en direct est en cours dans la PR #25 (issue #14).
+- **Captures** : barre `n/5 pairs` pour chaque joueur.
+- **AI Timer**, **toujours visible** : pendant une recherche, le temps écoulé **en direct** avec « Thinking… » (ou « Suggesting… » pour la suggestion) ; sinon la durée du dernier calcul. Vert sous 300 ms, orange jusqu'à 500 ms, rouge au-delà. En dessous : profondeur atteinte, nœuds, évaluation, numéro du coup.
+- **Advantage** : courbe de l'évaluation au fil de la partie. **AI Time / move** : historique des temps, avec un repère à 500 ms.
+- **Debug mode** (case à cocher) : score heuristique de chaque joueur, avantage, trois ouverts, quatres ouverts et quatres fermés de chaque joueur (une classe de menace par ligne), coup suggéré en coordonnées `A1`–`T19` (sans la lettre I).
+- Undo/Redo, mode spectateur, difficulté, règle d'ouverture, mode de jeu, **New Game**, sauvegarde/chargement.
 
 ---
 
 ## Bonus
 
-Tout est dans `src/gui/` : le code de l'IA (`src/ai/`) et du plateau n'est pas modifié.
+Tout est dans `src/gui/`.
 
 **Annuler / rétablir** (boutons *Undo* / *Redo*, Ctrl+Z / Ctrl+Y)
-- L'historique complet des actions (pierres et choix de couleur des ouvertures swap) est gardé dans `gui/game.rs`. Annuler reconstruit la position en rejouant les actions depuis le plateau vide (au plus 361 coups), ce qui ne dépend que de `Board::make_move` et de `rules`.
+- L'historique complet des actions (pierres et choix de couleur des ouvertures swap) est gardé dans `gui/game.rs`. Annuler reconstruit la position en rejouant les actions depuis le plateau vide, ce qui ne dépend que de `Board::make_move` et de `rules`.
 - En Humain vs IA, annuler revient au tour précédent de l'humain (en général 2 demi-coups). En IA vs IA, annuler ou rétablir met la partie en pause.
-- Les courbes (avantage, temps par coup) sont recalculées depuis l'historique et restent cohérentes.
-- Annuler pendant que l'IA réfléchit est sans risque : la recherche en cours est invalidée (numéro de génération) et son résultat est ignoré.
+- Les courbes (avantage, temps par coup) sont recalculées depuis l'historique.
+- Annuler pendant que l'IA réfléchit est sans risque : la recherche en cours devient obsolète et son résultat est ignoré.
 
 **Difficulté** (section *Difficulty*)
 - Curseurs *max depth* (1 à 30) et *time (ms)*, appliqués aux IA de jeu à partir du coup suivant. Par défaut : 15 et 450 ms.
-- Le temps est borné à **500 ms** (limite obligatoire du sujet). Il faut cocher *Allow > 500 ms* pour aller au-delà, et un avertissement s'affiche alors. Le minimum est 100 ms : sous environ 50 ms, l'approfondissement itératif ne lance aucune itération.
+- Le temps va de **100 à 500 ms** (limite obligatoire du sujet). Il faut cocher *Allow > 500 ms* pour aller jusqu'à 10 s, avec un avertissement. En dessous d'environ 50 ms, la marge de sécurité empêcherait toute itération, d'où le minimum de 100 ms.
 
 **Sauvegarde / chargement JSON** (section *Save / Load*)
-- Le fichier (par défaut `gomoku_save.json`, chemin modifiable dans le champ texte) contient le mode, la règle d'ouverture et la liste des actions :
+- Le fichier (par défaut `gomoku_save.json`, chemin modifiable) contient le mode, la règle d'ouverture et la liste des actions :
   ```json
   {"format": "gomoku-save", "version": 1, "mode": "HumanVsAiWhite", "opening": "Swap2",
    "actions": [{"Move": {"x": 9, "y": 9}}, {"Choose": "TakeBlack"}]}
   ```
-- Au chargement, les actions sont rejouées et validées une par une. Un fichier absent, trop gros (> 1 Mo), mal formé ou contenant un coup illégal affiche un message d'erreur et la partie en cours n'est pas modifiée.
+- Au chargement, les actions sont rejouées et validées une par une. Un fichier absent, trop gros (> 1 Mo), mal formé ou contenant un coup illégal affiche un message d'erreur et la partie en cours n'est pas modifiée. Le chargement ne panique jamais.
 
-**Règles d'ouverture** (liste *Opening rule*, change de partie)
+**Règles d'ouverture** (liste *Opening rule*, prise en compte à la nouvelle partie)
 - **Standard** : aucune contrainte.
-- **Pro** : la 1ʳᵉ pierre noire est au centre, la 2ᵉ pierre noire (3ᵉ coup) est à au moins 3 intersections du centre, donc hors du carré central 5×5 (affiché en rouge). Blanc n'a pas de contrainte. Si l'IA propose un coup refusé, elle joue le meilleur coup légal selon une évaluation statique à 1 coup.
+- **Pro** : la 1ʳᵉ pierre noire au centre, la 2ᵉ pierre noire (3ᵉ pierre de la partie) à au moins 3 intersections du centre, donc hors du carré central 5×5. Blanc n'a pas de contrainte. Si l'IA propose un coup refusé, elle joue le meilleur coup légal selon une évaluation statique à 1 coup.
 - **Swap** : le joueur 1 pose 3 pierres (noire, blanche, noire), puis le joueur 2 choisit sa couleur. La partie reprend avec Blanc.
-- **Swap2** : comme Swap, mais le joueur 2 peut aussi poser 2 pierres de plus (blanche, noire) et laisser le joueur 1 choisir sa couleur.
-- Le joueur 1 est l'humain en *Human vs AI (AI = White)*, l'IA en *Human vs AI (AI = Black)*. Quand l'IA est le joueur 1, elle pose une ouverture fixe près du centre. Quand elle doit choisir, elle prend la couleur que l'heuristique favorise (`evaluate_position` Noir − Blanc). Elle ne choisit jamais « poser 2 pierres ».
+- **Swap2** : comme Swap, mais le joueur 2 peut aussi poser 2 pierres de plus (blanche, noire) et laisser le joueur 1 choisir.
+- Quand l'IA est le joueur 1, elle pose une ouverture fixe près du centre. Quand elle doit choisir, elle prend la couleur que l'heuristique favorise. Elle ne choisit jamais « poser 2 pierres ».
 
 **Spectateur IA vs IA**
 - Pause / reprise, *Step* (une action pendant la pause) et délai entre deux coups (0 à 3 s).
-- Liste des derniers coups de l'IA avec l'évaluation de la recherche, la profondeur atteinte et le temps.
-- Le score de chaque coup racine (top-N) n'est pas affiché : la recherche ne l'expose pas, et l'ajouter demande de modifier `src/ai/minimax.rs`.
+- Liste des derniers coups de l'IA avec l'évaluation, la profondeur atteinte et le temps.
 
 ---
 
 ## Tests et CI
 
 ```bash
-cargo test                                   # tous les tests (quelques secondes une fois compilé)
-cargo test --release bench_100_moves_average -- --ignored --nocapture   # benchmark 100 coups
-cargo test --release audit_ -- --ignored --nocapture   # tests d'audit ignorés (bugs ouverts, benchmark)
+cargo test                                          # tous les tests non ignorés
+cargo test --all-targets --all-features             # comme la CI
 cargo fmt --all -- --check
 cargo clippy --all-targets --all-features -- -D warnings
+
+# Benchmarks : tests #[ignore], à lancer en release sur une machine au repos
+cargo test --release bench_100_moves_min_depth_10 -- --ignored --nocapture
+cargo test --release bench_100_moves_average -- --ignored --nocapture
+cargo test --release audit_selfplay_depth -- --ignored --nocapture
+cargo test --release bench_fixed_depth_nodes_per_second -- --ignored --nocapture
 ```
 
-- `src/tests.rs` couvre le plateau, les captures, la victoire par alignement et par captures, le double-trois, la règle de capture en fin de partie, le hash Zobrist, et vérifie que l'IA joue un coup gagnant et bloque une victoire adverse.
-- `src/rules_tests.rs` : captures dans les 8 directions (et les 8 à la fois), pas de capture pour 1 ou 3+ pierres, coup joué dans une position flanquée sans être capturé, victoire par 10 pierres capturées via de vrais coups, règle de capture en fin de partie dans les 4 directions (cassable, cassée, ignorée, adversaire à 4 paires), double-trois (`_XXX_`, `_X_XX_`, `_XX_X_` pour chaque position de la pierre jouée et chaque direction, formes bloquées, `O_XXX_O`, bords et coin, exception de capture), double-quatre légal, et `make_move` / `undo_move` qui restaurent exactement l'état (cases, captures, hash, caches, dernier coup) sur des parties aléatoires.
-- `src/ai_tests.rs` : relations d'ordre de l'heuristique (3 ouvert > 3 fermé, 4 ouvert > 4 fermé, double menace > menace simple, captures monotones, symétrie des couleurs), coups gagnants et menaces aux deux extrémités d'une ligne dans les 4 directions, IA contre joueur aléatoire (l'IA doit gagner toutes les parties), et le benchmark 100 coups.
-- `src/audit_tests.rs` contient des tests de régression de l'audit. Ceux qui échouent encore sont marqués `#[ignore = "issue #N: ..."]`.
-- `src/gui/` a ses propres tests, sans affichage : historique undo/redo, aller-retour JSON et fichiers invalides, règles d'ouverture, machine à états Swap/Swap2, et logique de l'application (invalidation des recherches, pause du spectateur, réglages).
-- **Benchmarks** : il n'y a pas de `cargo bench` / criterion (le crate est un binaire seul, cela demanderait d'extraire une bibliothèque). Les benchmarks sont des tests `#[ignore]` à lancer en release : `bench_100_moves_average_under_500ms` (auto-jeu de 100 coups avec les réglages de la GUI, temps moyen < 500 ms, avec log des temps, profondeurs et nœuds) et `bench_100_moves_min_depth_10` (même mesure, exige en plus une profondeur minimale ≥ 10). Ils restent ignorés car ils dépendent de la machine.
+- `src/tests.rs` : plateau, captures, victoires, double-trois, règle de fin de partie, hash Zobrist, coups gagnants et blocages de l'IA.
+- `src/rules_tests.rs` : captures dans les 8 directions (et les 8 à la fois), pas de capture pour 1 ou 3+ pierres, coup joué dans une tenaille sans être capturé, victoire par 10 pierres via de vrais coups, règle de fin de partie dans les 4 directions (incassable, cassable, adversaire à 4 paires), toutes les formes et positions de free-three, formes bloquées, `O_XXX_O`, bords et coins, free-three préexistant ignoré, exception de capture, double-quatre légal, `make_move` / `undo_move` qui restaurent exactement l'état sur des parties aléatoires.
+- `src/ai_tests.rs` : propriétés de l'heuristique (symétrie des couleurs, effet du joueur au trait, ordre des formes, double menace > menace simple, captures monotones), coups gagnants et quatres aux deux bouts d'une ligne dans les 4 directions, IA contre joueur aléatoire (l'IA doit gagner toutes les parties), benchmarks 100 coups.
+- `src/ai/heuristic/tests.rs` : antisymétrie, tempo (un trois ouvert vaut plus pour le joueur au trait, quatre au trait = gain), 5 réel au-dessus de toute menace, 5 cassable non gagnant, positions tactiques (gain en 1 sur quatre troué, blocage, 5ᵉ paire, quatre-trois).
+- `src/audit_tests.rs` : tests de régression de l'audit (caches exacts après captures sur des parties aléatoires, bords du plateau, #7, double-trois, double-quatre) et deux benchmarks ignorés.
+- Tests d'équivalence : `move_gen.rs` et `lines.rs` vérifient sur des positions aléatoires que le générateur optimisé renvoie **exactement** les mêmes coups, dans le même ordre, que `move_gen_reference.rs`, et que la légalité par masques égale l'implémentation de référence.
+- `src/gui/` a ses propres tests sans affichage : undo/redo, JSON (aller-retour et fichiers invalides), règles d'ouverture et machine à états Swap/Swap2, worker (résultats obsolètes, IA toujours rendue), réglages et pause du spectateur.
+- **Pas de `cargo bench` / criterion** : le crate est un binaire seul. Les benchmarks sont des tests `#[ignore]` qui dépendent de la machine.
 
-La CI GitHub Actions (`.github/workflows/ci.yml`) tourne sur chaque PR et chaque push vers `main`, avec `RUSTFLAGS=-D warnings`. Elle vérifie rustfmt, clippy, `cargo test --all-targets --all-features` et `make` (plus la présence de l'exécutable `./Gomoku`).
+La CI GitHub Actions (`.github/workflows/ci.yml`) tourne sur chaque PR et chaque push vers `main`, avec `RUSTFLAGS=-D warnings` : rustfmt, clippy, `cargo test --all-targets --all-features` et `make` (plus la présence de `./Gomoku`).
 
 ---
 
-## Mesurer les performances
+## Performances
 
-Ce README ne donne volontairement aucun chiffre : ils dépendent de la machine et changent avec les correctifs en cours. Deux façons de mesurer :
+Mesure du 23/09/2026 sur `main` (commit `2de71b1`), machine de développement (AMD EPYC 9354P, 2 vCPU), build release :
 
-1. **Pendant une partie** : à chaque coup, l'IA écrit une ligne sur la sortie d'erreur :
-   ```
-     Depth: <profondeur terminée> | Time: <ms> | Nodes: <nœuds> | TT hits: <n> (<%>)
-   ```
-   Lancer `./Gomoku 2> perf.log` en mode AI vs AI, puis faire la moyenne des colonnes.
-2. **Benchmark d'auto-jeu** : 30 coups d'une IA (profondeur max 15, 450 ms) contre elle-même, avec en sortie les profondeurs, les temps, le temps moyen, la profondeur minimale et moyenne, et les nœuds par seconde :
-   ```bash
-   cargo test --release audit_selfplay_depth -- --ignored --nocapture
-   ```
+```bash
+cargo test --release bench_100_moves_min_depth_10 -- --ignored --nocapture
+```
 
-Le temps par coup est borné par construction : l'approfondissement itératif ne commence pas de nouvelle profondeur s'il reste moins de 50 ms sur les 450, et une profondeur interrompue est abandonnée. La profondeur atteinte dépend de la position. L'objectif ≥ 10 est suivi par #10.
+Le benchmark fait jouer l'IA contre elle-même avec les réglages de la GUI (profondeur max 15, 450 ms) pendant 100 coups, en recommençant une partie quand elle se termine, et mesure chaque appel à `get_best_move`.
+
+| Mesure | `bench_100_moves_min_depth_10` (100 coups, 3 parties) | `audit_selfplay_depth` (30 coups) |
+|---|---|---|
+| Profondeur terminée minimale | **10** | **10** |
+| Profondeur moyenne | 14,4 | 14,3 |
+| Temps moyen par coup | **183 ms** | 303 ms |
+| Temps maximal | 451 ms | 451 ms |
+| Vitesse | ≈ 353 000 nœuds/s | ≈ 364 000 nœuds/s |
+
+Lecture : en ouverture (premiers coups de chaque partie), la recherche utilise tout le budget de 450 ms et termine les profondeurs 10 à 12. Ensuite les coups forcés réduisent le branchement et la recherche atteint le plafond `max_depth = 15` bien avant la fin du budget, d'où la moyenne basse. Commande d'audit : `cargo test --release audit_selfplay_depth -- --ignored --nocapture` (30 coups d'une seule partie).
+
+Le temps par coup est borné par construction : pas de nouvelle profondeur s'il reste moins de 50 ms sur les 450, et une profondeur interrompue est abandonnée. Les chiffres dépendent de la machine : les remesurer sur la machine de soutenance avec la commande ci-dessus. En partie, `cargo run --release --features debug` affiche une ligne par coup sur stderr (`Depth | Time | Nodes | TT hits`).
 
 ---
 
@@ -230,31 +236,34 @@ Le temps par coup est borné par construction : l'approfondissement itératif ne
 
 ```
 src/
-├── main.rs              # Point d'entrée : ouvre la fenêtre eframe
-├── board.rs             # Plateau, pose/retrait, captures, Zobrist, make/undo
-├── rules.rs             # Validité des coups (double-trois), victoire, règle de capture en fin de partie
-├── tests.rs             # Tests unitaires
-├── audit_tests.rs       # Tests de régression / audit (certains #[ignore])
-├── rules_tests.rs       # Couverture des règles (captures, fin de partie, double-trois, make/undo)
-├── ai_tests.rs          # Heuristique, génération de coups, IA vs aléatoire, benchmark 100 coups
+├── main.rs                  # Point d'entrée : ouvre la fenêtre eframe
+├── board.rs                 # Plateau, pose/retrait, captures, Zobrist (pierres + captures), make/undo
+├── rules.rs                 # Validité (double-trois), victoire, règle de capture en fin de partie
+├── tests.rs                 # Tests unitaires généraux
+├── rules_tests.rs           # Couverture des règles
+├── ai_tests.rs              # Heuristique, génération de coups, IA vs aléatoire, benchmarks 100 coups
+├── audit_tests.rs           # Tests de régression de l'audit, benchmarks ignorés
 ├── ai/
 │   ├── mod.rs
-│   ├── minimax.rs       # Recherche : ID, alpha-bêta/PVS, null-move, killers, history, quiescence
-│   ├── move_gen.rs      # Génération et tri des coups
-│   ├── transposition.rs # Table de transposition
+│   ├── minimax.rs           # ID, aspiration, alpha-bêta/PVS, null-move, killers, history, quiescence
+│   ├── transposition.rs     # Table de transposition (1 M entrées, génération)
+│   ├── move_gen.rs          # Génération de coups en une passe, largeur 10 / 8
+│   ├── lines.rs             # Masques de bits par ligne pour la génération de coups
+│   ├── move_gen_reference.rs# Ancien générateur, oracle de test
 │   └── heuristic/
 │       ├── mod.rs
-│       ├── patterns.rs  # Table de motifs 3^5, scores des fenêtres
-│       ├── eval.rs      # evaluate_position, quick_move_score
-│       └── cache.rs     # Caches incrémentaux, make_move_with_caches
+│       ├── patterns.rs      # Évaluation d'une ligne : score positionnel + classe de menace
+│       ├── eval.rs          # evaluate_position (joueur au trait), échelle des scores
+│       ├── cache.rs         # Caches incrémentaux, make_move_with_caches
+│       └── tests.rs         # Tests de l'heuristique
 └── gui/
-    ├── mod.rs           # GomokuApp (état), GameMode, réglages IA, spectateur
-    ├── app.rs           # Boucle eframe::App::update, raccourcis clavier
-    ├── ai_worker.rs     # Recherche IA dans un thread, numéros de génération
-    ├── game.rs          # Historique des actions, undo/redo par rejeu
-    ├── opening.rs       # Règles d'ouverture (Standard, Pro, Swap, Swap2)
-    ├── save.rs          # Sauvegarde / chargement JSON
-    ├── game_logic.rs    # Jouer un coup, déclencher l'IA, suggestions
-    ├── board_renderer.rs# Dessin du plateau, clics
-    └── sidebar.rs       # Panneau latéral (timer, captures, courbes, debug, modes, bonus)
+    ├── mod.rs               # GomokuApp (état), GameMode, réglages IA, spectateur
+    ├── app.rs               # eframe::App::update, raccourcis clavier, rafraîchissement
+    ├── ai_worker.rs         # Recherche IA dans un thread, numéros de génération
+    ├── game.rs              # Historique des actions, undo/redo par rejeu
+    ├── game_logic.rs        # Jouer un coup, déclencher l'IA, suggestions, save/load
+    ├── opening.rs           # Règles d'ouverture (Standard, Pro, Swap, Swap2)
+    ├── save.rs              # Sauvegarde / chargement JSON
+    ├── board_renderer.rs    # Dessin du plateau, clics
+    └── sidebar.rs           # Panneau latéral (timer, captures, courbes, debug, modes, bonus)
 ```
