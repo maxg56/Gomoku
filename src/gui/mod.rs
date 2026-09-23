@@ -210,6 +210,7 @@ mod tests {
     use super::game::MoveInfo;
     use super::opening::{Phase, SwapChoice};
     use super::*;
+    use crate::rules::Victory;
 
     /// Small, fast AI for tests.
     fn small_ai() -> Option<Box<MinimaxAI>> {
@@ -468,5 +469,35 @@ mod tests {
         app.load_json("{ broken");
         assert_eq!(app.game.board.move_count, 1);
         assert!(app.status_message.contains("Invalid"));
+    }
+
+    #[test]
+    fn end_message_states_alignment_win() {
+        let mut app = GomokuApp::with_ais([None, None, None, None]);
+        app.mode = GameMode::HumanVsHuman;
+        for i in 0..4 {
+            app.play_move(i, 0);
+            app.play_move(i, 5);
+        }
+        app.play_move(4, 0);
+        assert_eq!(app.game.winner, Victory::Win(Cell::Black));
+        assert_eq!(app.status_message, "Black wins by alignment");
+    }
+
+    #[test]
+    fn end_message_states_capture_win() {
+        let mut app = GomokuApp::with_ais([None, None, None, None]);
+        app.game.board.white_captures = 5;
+        app.game.winner = Victory::Win(Cell::White);
+        app.refresh_status();
+        assert_eq!(app.status_message, "White wins by capture (5 pairs)");
+    }
+
+    #[test]
+    fn end_message_states_draw() {
+        let mut app = GomokuApp::with_ais([None, None, None, None]);
+        app.game.set_draw();
+        app.refresh_status();
+        assert_eq!(app.status_message, "Draw");
     }
 }

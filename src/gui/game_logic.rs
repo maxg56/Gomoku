@@ -52,10 +52,21 @@ impl GomokuApp {
             .collect();
     }
 
-    fn refresh_status(&mut self) {
+    pub(super) fn refresh_status(&mut self) {
         self.status_message = match self.game.winner {
-            Victory::Win(Cell::Black) => String::from("Black wins!"),
-            Victory::Win(_) => String::from("White wins!"),
+            Victory::Win(winner) => {
+                let (name, pairs) = match winner {
+                    Cell::Black => ("Black", self.game.board.black_captures),
+                    _ => ("White", self.game.board.white_captures),
+                };
+                // Captures are checked first by `check_victory`, so reaching
+                // 5 pairs means the game was won by capture.
+                if pairs >= 5 {
+                    format!("{name} wins by capture ({pairs} pairs)")
+                } else {
+                    format!("{name} wins by alignment")
+                }
+            }
             Victory::None if self.game.draw => String::from("Draw"),
             Victory::None => match self.game.board.turn {
                 Cell::Black => String::from("Black's turn"),
