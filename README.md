@@ -1,10 +1,41 @@
 # Gomoku
 
-IA de Gomoku en Rust (projet 42) : plateau 19×19, captures de paires, interdiction du double-trois, règle de capture en fin de partie. L'IA utilise un minimax alpha-bêta (PVS) avec approfondissement itératif et table de transposition, avec un budget de 450 ms par coup. Elle atteint une profondeur ≥ 10 à chaque coup du benchmark d'auto-jeu (voir [Performances](#performances)). L'interface graphique est faite avec `eframe`/`egui`, et l'IA calcule dans un thread à part.
+Un jeu de Gomoku avec captures, écrit en Rust, et une IA qui choisit chaque coup en moins d'une demi-seconde. Projet de l'école 42 : la recherche et les règles sont écrites sans bibliothèque de jeu ni d'IA, et l'interface utilise egui.
 
-Le document de préparation à la soutenance est dans [`docs/DEFENSE.md`](docs/DEFENSE.md). Il détaille l'algorithme de recherche, chaque terme et chaque poids de l'heuristique, et les algorithmes des règles.
+![Partie complète entre deux IA, en temps réel : 51 coups, victoire de Noir par captures](docs/images/partie-ia.gif)
+
+*Une partie complète entre deux IA, en temps réel.*
+
+## Points forts
+
+- **Profondeur** : l'IA anticipe au moins 10 coups d'avance, 14 en moyenne (un coup = une pierre posée).
+- **Vitesse** : 210 ms par coup en moyenne, 451 ms au maximum, sur un seul cœur.
+- **Algorithme** : recherche alpha-bêta avec approfondissement itératif, table de transposition et évaluation mise à jour à chaque coup.
+- **Règles complètes** : captures par paires, double-trois interdit, alignement de cinq cassable par une capture, et quatre règles d'ouverture.
+- **Interface fluide** : l'IA calcule dans un thread séparé. On peut jouer contre elle, à deux, ou regarder deux IA s'affronter.
+- **Tests** : 197 tests automatiques passent. 40 parties complètes entre IA se terminent sans coup illégal.
+
+Mesures de profondeur et de vitesse : 100 coups joués par l'IA contre elle-même, sur un portable AMD Ryzen 5 7520U. Détails dans [Performances](#performances).
+
+## Lancer le jeu
+
+Il faut [Rust](https://rustup.rs) (version stable). Depuis le dossier du projet :
+
+```bash
+cargo run --release
+```
+
+La première compilation prend quelques minutes. Le jeu s'ouvre ensuite sur une partie contre l'IA : cliquez sur une intersection pour poser une pierre.
+
+| Partie en cours | Modes, ouvertures et positions de démonstration |
+|---|---|
+| ![Partie entre deux IA au 41e coup, avec les captures et les derniers coups analysés](docs/images/partie.png) | ![Choix du mode de jeu, de la règle d'ouverture et des positions de démonstration](docs/images/reglages.png) |
 
 ---
+
+# Documentation technique
+
+Pour aller plus loin, [`docs/DEFENSE.md`](docs/DEFENSE.md) détaille l'algorithme de recherche, chaque poids de l'évaluation et les algorithmes des règles.
 
 ## Sommaire
 
@@ -219,8 +250,8 @@ cargo test --release bench_fixed_depth_nodes_per_second -- --ignored --nocapture
 
 # Robustesse : 40 parties IA vs IA complètes (test #[ignore], ≈ 1 min en release)
 cargo test --release ai_vs_ai_many_games -- --ignored --nocapture
-# Reproduction déterministe du bug de légalité qu'il a trouvé (ignoré tant que non corrigé)
-cargo test priority_moves_are_legal_for_the_side_to_move -- --ignored
+# Test de non-régression du bug de légalité qu'il a trouvé, corrigé depuis (non ignoré)
+cargo test priority_moves_are_legal_for_the_side_to_move
 
 # Exemple a/b du double-trois de l'annexe du sujet (non ignoré)
 cargo test annex_example
@@ -256,6 +287,8 @@ Le benchmark fait jouer l'IA contre elle-même avec les réglages de la GUI (pro
 | Temps moyen par coup | **183 ms** | 303 ms |
 | Temps maximal | 451 ms | 451 ms |
 | Vitesse | ≈ 353 000 nœuds/s | ≈ 364 000 nœuds/s |
+
+Nouvelle mesure du 24/12/2026 sur un portable (AMD Ryzen 5 7520U), avec `bench_100_moves_min_depth_10` (100 coups, 4 parties) : profondeur minimale 10, moyenne 14,1, temps moyen 210 ms, maximum 451 ms, ≈ 393 000 nœuds/s.
 
 Lecture : en ouverture (premiers coups de chaque partie), la recherche utilise tout le budget de 450 ms et termine les profondeurs 10 à 12. Ensuite les coups forcés réduisent le branchement et la recherche atteint le plafond `max_depth = 15` bien avant la fin du budget, d'où la moyenne basse. Commande d'audit : `cargo test --release audit_selfplay_depth -- --ignored --nocapture` (30 coups d'une seule partie).
 
