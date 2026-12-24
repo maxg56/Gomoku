@@ -1,6 +1,6 @@
-# Préparation à la soutenance
+# Fonctionnement de l'IA et des règles
 
-Ce document suit le code de `main`, avec les fichiers et les constantes. Il doit permettre d'expliquer chaque choix, y compris les compromis.
+Ce document suit le code, avec les fichiers et les constantes. Il explique chaque choix, y compris les compromis.
 
 Sommaire :
 1. [Minimax et alpha-bêta](#1-minimax-et-alpha-bêta)
@@ -9,7 +9,7 @@ Sommaire :
 4. [Captures et règle de fin de partie](#4-captures-et-règle-de-fin-de-partie)
 5. [Performance](#5-performance)
 6. [Interface et thread de l'IA](#6-interface-et-thread-de-lia)
-7. [Questions probables](#7-questions-probables)
+7. [Questions fréquentes](#7-questions-fréquentes)
 
 ---
 
@@ -48,7 +48,7 @@ Dans le code (`src/ai/minimax.rs`, `fn minimax`), la valeur d'un nœud est toujo
 Dans l'ordre :
 
 1. **Abandon** (`check_abort`) : on renvoie 0, valeur ignorée par tous les appelants puisque `aborted` est levé.
-2. **Victoire** (`check_victory_fast`, voir 4.3) : `±(WIN_SCORE − ply)`, avec `WIN_SCORE = i32::MAX/2` et `ply` la distance à la racine (coups et null-moves). Le `− ply` fait préférer la victoire la plus rapide et la défaite la plus lointaine, et la valeur d'un même mat ne dépend pas de la profondeur de l'itération (issue #53) ; `i32::MAX/2` plutôt que `i32::MAX` évite les débordements et reste au-dessus de toute valeur heuristique (quelques millions au plus). Tout score au-delà de `±WIN_THRESHOLD = WIN_SCORE − 1000` est un gain / une perte forcés (fenêtres d'aspiration, affichage « win (N plies) » dans l'interface).
+2. **Victoire** (`check_victory_fast`, voir 4.3) : `±(WIN_SCORE − ply)`, avec `WIN_SCORE = i32::MAX/2` et `ply` la distance à la racine (coups et null-moves). Le `− ply` fait préférer la victoire la plus rapide et la défaite la plus lointaine, et la valeur d'un même mat ne dépend pas de la profondeur de l'itération ; `i32::MAX/2` plutôt que `i32::MAX` évite les débordements et reste au-dessus de toute valeur heuristique (quelques millions au plus). Tout score au-delà de `±WIN_THRESHOLD = WIN_SCORE − 1000` est un gain / une perte forcés (fenêtres d'aspiration, affichage « win (N plies) » dans l'interface).
 3. **Profondeur 0** : **quiescence** (1.8).
 4. **Table de transposition** : si la position est connue à une profondeur restante au moins égale et que la borne suffit (exacte ; inférieure ≥ beta ; supérieure ≤ alpha), on renvoie la valeur stockée (un score de mat est d'abord ramené au pli du nœud, voir 1.6).
 5. **Null-move pruning** (R = 2, si `depth > 2`, pas deux fois de suite, et pas juste après un 5 cassable, où passer cacherait la capture forcée) : on laisse l'adversaire rejouer et on cherche à `depth − 3` avec une fenêtre nulle. Si même en passant son tour on dépasse `beta` (ou on reste sous `alpha` côté Min), la position est assez forte pour couper. Le hash est modifié par XOR avec une constante le temps de cette recherche pour ne pas polluer la TT.
@@ -59,7 +59,7 @@ Dans l'ordre :
 8. **PVS (Principal Variation Search)**, dans `search_child` : le premier fils est cherché avec la fenêtre complète ; les suivants avec une fenêtre nulle (`[alpha, alpha+1]` côté Max, `[beta−1, beta]` côté Min), qui sert seulement à prouver qu'ils ne sont pas meilleurs. Si la preuve échoue (`alpha < v < beta`), on refait la recherche avec la fenêtre complète. Avec un bon ordre, la plupart des fils sont réfutés à moindre coût.
 9. Mise à jour des killers et de l'history si coupure, puis **stockage TT** (sauf si `aborted`) : valeur, profondeur, type de borne (exacte si `alpha < v < beta` d'origine, sinon inférieure ou supérieure) et meilleur coup.
 
-Pas de coup du tout : seulement sur un **plateau plein** (issue #52), le nœud vaut alors 0 (nulle). Dès qu'il reste une case vide, une case vide à distance ≤ 2 d'une pierre est légale : un double-trois demande, sur deux lignes, une case vide de chaque côté de la pierre posée. Si (18, 18) est occupée, la dernière case vide dans l'ordre de lecture n'a aucune case vide après elle sur ses lignes, donc elle est légale, et elle touche une pierre ; sinon, avec `s` la dernière pierre dans l'ordre de lecture, la case `s + (1, 2)` (ou une case du bord voisine de `s`) est vide, à distance 2 de `s`, et ne peut former un trois libre que sur une ligne. Le générateur ne renvoie donc jamais une liste vide sur un plateau non plein (test `priority_moves_never_empty_on_open_board`), et la racine renvoie toujours un coup légal. Sur plateau plein, `nearby_moves` renvoyait le centre, occupé : la recherche le « jouait » (et le vidait en annulant le coup), et remplir la dernière case pouvait être vu comme une perte ; il ne renvoie plus rien (test `full_board_is_a_draw_in_the_search`).
+Pas de coup du tout : seulement sur un **plateau plein**, le nœud vaut alors 0 (nulle). Dès qu'il reste une case vide, une case vide à distance ≤ 2 d'une pierre est légale : un double-trois demande, sur deux lignes, une case vide de chaque côté de la pierre posée. Si (18, 18) est occupée, la dernière case vide dans l'ordre de lecture n'a aucune case vide après elle sur ses lignes, donc elle est légale, et elle touche une pierre ; sinon, avec `s` la dernière pierre dans l'ordre de lecture, la case `s + (1, 2)` (ou une case du bord voisine de `s`) est vide, à distance 2 de `s`, et ne peut former un trois libre que sur une ligne. Le générateur ne renvoie donc jamais une liste vide sur un plateau non plein (test `priority_moves_never_empty_on_open_board`), et la racine renvoie toujours un coup légal. Sur plateau plein, `nearby_moves` renvoyait le centre, occupé : la recherche le « jouait » (et le vidait en annulant le coup), et remplir la dernière case pouvait être vu comme une perte ; il ne renvoie plus rien (test `full_board_is_a_draw_in_the_search`).
 
 ### 1.5 Pourquoi cet ordre des coups
 
@@ -79,7 +79,7 @@ Pas de coup du tout : seulement sur un **plateau plein** (issue #52), le nœud v
 - **Clé par couleur** : les valeurs sont stockées du point de vue de l'IA, et l'évaluation dépend du joueur au trait (elle n'est pas antisymétrique entre les couleurs). Quand l'IA cherche pour Blanc, les deux clés sont XORées avec une constante (`PERSPECTIVE_KEY_WHITE`) : une même instance utilisée pour les deux couleurs (suggestions en hotseat, auto-jeu) ne relit jamais une entrée écrite pour l'autre couleur.
 - **Abandon** : un nœud dont le sous-arbre a été coupé par le temps n'est jamais stocké (le drapeau `aborted` est collant). Testé par `tt_not_polluted_by_aborted_iteration`.
 - **Âge (génération)** : la table n'est **pas vidée** entre deux coups (les positions du coup précédent sont souvent réutiles). Un compteur de génération sur 6 bits est incrémenté à chaque recherche. Remplacement : même position → on garde l'entrée si elle est plus profonde ; autre position → on remplace sauf si l'entrée existante est de la recherche courante et plus profonde.
-- **Scores de mat relatifs au nœud** (issue #53) : un score de mat vaut `WIN_SCORE − ply` depuis la racine, mais une entrée est relue à un autre pli (transposition, autre itération, recherche suivante dont la racine est 2 plis plus loin). On stocke donc la distance **depuis le nœud** (`value_to_tt` : `+ ply` pour un gain, `− ply` pour une perte) et on la reconvertit au pli du nœud qui lit (`value_from_tt`), **avant** de comparer la borne à `alpha` / `beta`. Décaler une borne d'une constante la laisse valide : exacte, inférieure et supérieure se convertissent pareil. Avant, `±(i32::MAX/2 + depth)` était stocké tel quel : relu à une profondeur restante plus petite, un gain paraissait plus rapide qu'il n'était (test `win_scores_from_the_tt_keep_their_distance` : +4 plis après une recherche à 9 relue à 5), et un gain lent tiré de la TT pouvait battre un gain rapide cherché à neuf.
+- **Scores de mat relatifs au nœud** : un score de mat vaut `WIN_SCORE − ply` depuis la racine, mais une entrée est relue à un autre pli (transposition, autre itération, recherche suivante dont la racine est 2 plis plus loin). On stocke donc la distance **depuis le nœud** (`value_to_tt` : `+ ply` pour un gain, `− ply` pour une perte) et on la reconvertit au pli du nœud qui lit (`value_from_tt`), **avant** de comparer la borne à `alpha` / `beta`. Décaler une borne d'une constante la laisse valide : exacte, inférieure et supérieure se convertissent pareil. Avant, `±(i32::MAX/2 + depth)` était stocké tel quel : relu à une profondeur restante plus petite, un gain paraissait plus rapide qu'il n'était (test `win_scores_from_the_tt_keep_their_distance` : +4 plis après une recherche à 9 relue à 5), et un gain lent tiré de la TT pouvait battre un gain rapide cherché à neuf.
 - Contenu d'une entrée : hash, vérification, valeur, profondeur, type de borne + génération (un octet), meilleur coup.
 
 ### 1.7 Génération des coups (`src/ai/move_gen.rs`, `src/ai/lines.rs`)
@@ -97,9 +97,9 @@ Pas de coup du tout : seulement sur un **plateau plein** (issue #52), le nœud v
 | 4 | Mes trois (fenêtre de 5 à 3 pierres), les **5 meilleurs** selon le score tactique | Garder l'initiative |
 | 5 | Sinon, les coups calmes : les **10 meilleurs à la racine, 8 en dessous** | Limite du branchement |
 
-**Pourquoi un 5 n'est pas toujours exclusif (issue #50)** : un 5 cassable par capture, ou n'importe quel 5 alors que l'adversaire a 4 paires et une paire à prendre, ne gagne pas : l'adversaire répond par la capture (et gagne s'il atteint 5 paires). Si seuls ces 5 étaient cherchés, la défense (protéger la paire, bloquer) serait invisible. Ils restent donc des candidats parmi les coups forcés. Le test `wins_at_once` fait un `make_move` / `undo_move`, mais seulement sur les rares cases qui font un 5.
+**Pourquoi un 5 n'est pas toujours exclusif** : un 5 cassable par capture, ou n'importe quel 5 alors que l'adversaire a 4 paires et une paire à prendre, ne gagne pas : l'adversaire répond par la capture (et gagne s'il atteint 5 paires). Si seuls ces 5 étaient cherchés, la défense (protéger la paire, bloquer) serait invisible. Ils restent donc des candidats parmi les coups forcés. Le test `wins_at_once` fait un `make_move` / `undo_move`, mais seulement sur les rares cases qui font un 5.
 
-**Bloquer par capture (issue #51)** : pour chaque capture possible, on retire des masques de l'adversaire les pierres capturées et on relit la suite qu'il formerait sur chacune de ses cases de 5 (`still_five`) ; si l'une n'est plus un 5, la capture est un blocage. Sans cela, quand la case de blocage est un double-trois pour moi, aucun coup défensif n'était proposé. Et la capture doit être jouée **avant** le 5 : après, l'adversaire peut souvent rejouer la pierre prise et refaire un 5 incassable. Tests : `capture_breaking_a_four_is_a_block`, `ai_breaks_a_four_by_capture_when_the_block_is_forbidden`, `non_winning_five_does_not_hide_the_defence`, `ai_defends_instead_of_playing_a_five_that_loses`.
+**Bloquer par capture** : pour chaque capture possible, on retire des masques de l'adversaire les pierres capturées et on relit la suite qu'il formerait sur chacune de ses cases de 5 (`still_five`) ; si l'une n'est plus un 5, la capture est un blocage. Sans cela, quand la case de blocage est un double-trois pour moi, aucun coup défensif n'était proposé. Et la capture doit être jouée **avant** le 5 : après, l'adversaire peut souvent rejouer la pierre prise et refaire un 5 incassable. Tests : `capture_breaking_a_four_is_a_block`, `ai_breaks_a_four_by_capture_when_the_block_is_forbidden`, `non_winning_five_does_not_hide_the_defence`, `ai_defends_instead_of_playing_a_five_that_loses`.
 
 **Légalité** : un 5 et une capture sont toujours légaux, donc les cases gagnantes (les miennes et celles de l'adversaire) ne sont pas testées pour le double-trois de leur auteur ; un blocage doit être légal pour moi. Pour les quatres adverses (priorité 3), la case doit être légale pour l'adversaire (sinon ce n'est pas une menace) et pour moi.
 
@@ -107,15 +107,15 @@ Pas de coup du tout : seulement sur un **plateau plein** (issue #52), le nœud v
 
 **`quick_move_score`** : `attaque + 0,9 × défense + captures + 0,9 × captures empêchées + (20 − distance de Manhattan au centre) × 10`. Attaque/défense : pour chaque direction, la suite consécutive que formerait la pierre (pour moi, puis pour l'adversaire à la même case) et ses extrémités libres, notée avec `SCORE_*` : 5+ = 1 000 000, 4 ouvert = 50 000, 4 fermé = 8 000, 3 ouvert = 5 000, 3 fermé = 200, 2 ouvert = 100, 2 fermé = 10. Captures (`capture_move_value`) : 1 000 000 si le coup atteint 5 paires, sinon `paires × 4 000 × (1 + paires déjà prises)`. Ces valeurs ne servent qu'au **tri** ; elles sont indépendantes de l'échelle de l'évaluation.
 
-**Garantie de non-régression** : l'ancien générateur est gardé dans `move_gen_reference.rs` (compilé seulement en test), écrit simplement avec `make_move` / `undo_move` ; chaque changement de comportement (#48, #50, #51) y est reporté avec la même sémantique. Des tests sur des positions aléatoires vérifient que le nouveau renvoie **exactement les mêmes coups dans le même ordre**, et que la légalité calculée sur les masques égale `is_valid_move_reference`.
+**Garantie de non-régression** : l'ancien générateur est gardé dans `move_gen_reference.rs` (compilé seulement en test), écrit simplement avec `make_move` / `undo_move` ; chaque changement de comportement y est reporté avec la même sémantique. Des tests sur des positions aléatoires vérifient que le nouveau renvoie **exactement les mêmes coups dans le même ordre**, et que la légalité calculée sur les masques égale `is_valid_move_reference`.
 
 #### Le compromis de largeur (10 à la racine, 8 en dessous)
 
-- La profondeur **≥ 10** est une exigence dure du sujet, avec **< 500 ms** en moyenne. En ouverture et en milieu de partie calmes, il n'y a pas de coup forcé, donc chaque nœud a la largeur maximale : c'est là que la profondeur est la plus difficile à atteindre.
+- La profondeur **≥ 10** est une exigence du sujet, avec **< 500 ms** en moyenne. En ouverture et en milieu de partie calmes, il n'y a pas de coup forcé, donc chaque nœud a la largeur maximale : c'est là que la profondeur est la plus difficile à atteindre.
 - Le nombre de nœuds croît comme `b^(d/2)` au mieux. Passer de 10 à 8 sur les ~9 plis internes divise l'arbre par environ `(10/8)^(9/2) ≈ 2,7`, soit à peu près une profondeur de plus dans le même temps.
 - La racine garde 10 coups : c'est le choix réel de l'IA, et elle ne coûte qu'un facteur linéaire.
 - **Ce qui n'est pas coupé** : les ensembles forcés (gain, blocage, casser un 5, quatres des deux camps) sont renvoyés en entier. La largeur ne touche que les coups calmes, triés par score tactique : le risque est de rater un coup calme classé 9ᵉ ou 10ᵉ à un nœud interne, jamais une menace.
-- Le choix est **délibéré** : une largeur plus grande jouerait peut-être un peu mieux positionnellement, mais ne tiendrait pas la profondeur 10 dans le budget, ce qui fait échouer le projet.
+- Le choix est **délibéré** : une largeur plus grande jouerait peut-être un peu mieux positionnellement, mais ne tiendrait pas la profondeur 10 dans le budget.
 - Dans le code : `MAX_CANDIDATES = 10`, `DEEP_CANDIDATES = 8`, `FULL_WIDTH_PLIES = 0` (seule la racine est en pleine largeur).
 
 ### 1.8 Quiescence (`quiescence_search`)
@@ -167,8 +167,8 @@ Tests décisifs, dans l'ordre :
 
 1. `po ≥ 5` → **−1 000 000** ; `ps ≥ 5` → **+1 000 000** (`SCORE_FIVE`).
 2. Le joueur au trait a un 5 sur le plateau : l'adversaire vient de jouer sans le casser. Incassable → **+1 000 000**, cassable → **+500 000**. Ce test passe avant celui du 5 adverse, qui est forcément le plus récent : le plus ancien gagne, comme dans `check_victory_fast`, qui regarde `prev_move` en premier.
-3. Le joueur au trait a 4 paires et une paire adverse est capturable → **+500 000** (`WIN_NEXT_MOVE`) : la 5ᵉ paire gagne tout de suite, **même contre un 5 incassable** (règle de l'issue #37, issue #49).
-4. L'adversaire a un 5 : incassable (5 pierres consécutives dont aucune n'est capturable, `has_unbreakable_five`) → **−1 000 000** ; cassable → **−400 000** (`UNSTOPPABLE`). Le joueur au trait **doit** le casser tout de suite : ses propres quatres ne comptent pas (compléter son 5 perd contre le 5 adverse, plus ancien), et casser le 5 laisse un quatre troué que l'adversaire rebouche : c'est en pratique un quatre ouvert (issue #49).
+3. Le joueur au trait a 4 paires et une paire adverse est capturable → **+500 000** (`WIN_NEXT_MOVE`) : la 5ᵉ paire gagne tout de suite, **même contre un 5 incassable**.
+4. L'adversaire a un 5 : incassable (5 pierres consécutives dont aucune n'est capturable, `has_unbreakable_five`) → **−1 000 000** ; cassable → **−400 000** (`UNSTOPPABLE`). Le joueur au trait **doit** le casser tout de suite : ses propres quatres ne comptent pas (compléter son 5 perd contre le 5 adverse, plus ancien), et casser le 5 laisse un quatre troué que l'adversaire rebouche : c'est en pratique un quatre ouvert.
 5. Le joueur au trait a un quatre (ouvert ou non) → **+500 000** (`WIN_NEXT_MOVE`) : il gagne au coup suivant.
 6. L'adversaire a un quatre ouvert, ou deux quatres → **−400 000** (`UNSTOPPABLE`) : un seul coup ne pare pas deux cases.
 
@@ -202,7 +202,7 @@ Réévaluer les 112 lignes à chaque feuille coûterait trop cher. Le plateau ga
 
 Le cas sans capture (le plus fréquent) ne fait aucune allocation. `undo_move` restaure les caches depuis `MoveUndo` en O(1). Le test `audit_cache_exact_random_games_with_captures` compare les caches à un recalcul complet à chaque coup de parties aléatoires riches en captures.
 
-### 2.6 Compromis à assumer
+### 2.6 Compromis
 
 - Une seule classe de menace par ligne : deux menaces sur la même ligne comptent pour une (rare, et la recherche la voit).
 - Les pierres capturables sont comptées puis divisées par 2 : approximation du nombre de paires.
@@ -244,8 +244,8 @@ Coût : 4 × 11 lectures + 4 × 6 × 4 comparaisons, sans allocation. La version
 
 - Le **double-quatre** et le **quatre-trois** sont légaux : le sujet n'interdit que le double-trois (tests `double_four_is_legal_in_every_direction_pair`, `audit_four_three_is_legal`).
 - Un double-trois créé **par une capture** est légal.
-- Un double-trois créé **par un coup qui aligne 5 ou plus** est légal (issue #38) : la victoire prime. Le sujet ne dit rien de ce cas ; c'est l'interprétation la plus répandue, et la plus cohérente avec le but de la règle : le double-trois est interdit parce qu'il crée deux menaces qu'on ne peut pas parer toutes les deux, alors qu'un 5 termine déjà la partie. L'interdire obligerait à refuser un coup gagnant, et l'adversaire n'aurait pas à bloquer un quatre dont la seule case gagnante serait « interdite », ce qui est contre-intuitif. Le 5 reste soumis à la règle de capture en fin de partie (4.3). Dans la génération de coups, `is_valid` (`move_gen.rs`) fait la même exception avec la longueur de suite de la sonde (`Probe::line ≥ 5`) : le coup est proposé comme coup gagnant, et comme blocage pour l'adversaire. Tests : `five_with_double_three_is_legal_issue_38`, `five_with_double_three_is_legal_in_every_direction`, `five_with_double_three_matches_reference`, `ai_plays_five_that_is_also_a_double_three`.
-- **Il reste toujours un coup légal tant qu'une case est vide** (issue #41). Les quatre motifs de free-three ont une case vide à chaque bout, de part et d'autre de la pierre posée : un double-trois demande donc une case vide de chaque côté de la pose, sur deux lignes. La dernière case vide dans l'ordre de lecture (ligne par ligne) n'a aucune case vide après elle sur ses quatre lignes : elle ne peut pas être un double-trois, donc elle est légale pour les deux couleurs. « Aucun coup légal » veut donc dire « plateau plein ». `Game::has_legal_move` teste les cases vides en partant de la dernière : la première sonde répond (sauf si la règle Pro refuse la case, on continue alors), le test après chaque coup coûte donc un seul `is_valid_move`. Il n'est fait que dans l'interface, jamais dans la recherche. Tests : `last_empty_cell_is_always_legal` (positions aléatoires denses), `full_board_ends_in_a_draw`, `full_board_is_a_draw_in_every_mode`, `drawn_game_round_trip`.
+- Un double-trois créé **par un coup qui aligne 5 ou plus** est légal : la victoire prime. Le sujet ne dit rien de ce cas ; c'est l'interprétation la plus répandue, et la plus cohérente avec le but de la règle : le double-trois est interdit parce qu'il crée deux menaces qu'on ne peut pas parer toutes les deux, alors qu'un 5 termine déjà la partie. L'interdire obligerait à refuser un coup gagnant, et l'adversaire n'aurait pas à bloquer un quatre dont la seule case gagnante serait « interdite », ce qui est contre-intuitif. Le 5 reste soumis à la règle de capture en fin de partie (4.3). Dans la génération de coups, `is_valid` (`move_gen.rs`) fait la même exception avec la longueur de suite de la sonde (`Probe::line ≥ 5`) : le coup est proposé comme coup gagnant, et comme blocage pour l'adversaire. Tests : `five_with_double_three_is_legal_issue_38`, `five_with_double_three_is_legal_in_every_direction`, `five_with_double_three_matches_reference`, `ai_plays_five_that_is_also_a_double_three`.
+- **Il reste toujours un coup légal tant qu'une case est vide**. Les quatre motifs de free-three ont une case vide à chaque bout, de part et d'autre de la pierre posée : un double-trois demande donc une case vide de chaque côté de la pose, sur deux lignes. La dernière case vide dans l'ordre de lecture (ligne par ligne) n'a aucune case vide après elle sur ses quatre lignes : elle ne peut pas être un double-trois, donc elle est légale pour les deux couleurs. « Aucun coup légal » veut donc dire « plateau plein ». `Game::has_legal_move` teste les cases vides en partant de la dernière : la première sonde répond (sauf si la règle Pro refuse la case, on continue alors), le test après chaque coup coûte donc un seul `is_valid_move`. Il n'est fait que dans l'interface, jamais dans la recherche. Tests : `last_empty_cell_is_always_legal` (positions aléatoires denses), `full_board_ends_in_a_draw`, `full_board_is_a_draw_in_every_mode`, `drawn_game_round_trip`.
 
 ---
 
@@ -268,7 +268,7 @@ Pour chacune des 8 directions à partir de la pierre posée `P` : si les cases +
 
 1. On cherche un alignement de 5 pour le joueur au trait (un 5 qu'il n'a pas cassé à son tour : il gagne), puis pour celui qui vient de jouer.
 2. Pour ce dernier, on teste chaque pierre de l'alignement : si elle est capturable (`is_capturable`) et que, sans elle, il n'y a plus d'alignement gagnant, la ligne peut être **cassée** → **pas de victoire**, la partie continue.
-   De même si l'adversaire a déjà 4 paires et qu'une paire du joueur aligné est capturable **n'importe où** sur le plateau (`has_capturable_pair`) : sa 5ᵉ paire le ferait gagner par capture, même si l'alignement est incassable (issue #37).
+   De même si l'adversaire a déjà 4 paires et qu'une paire du joueur aligné est capturable **n'importe où** sur le plateau (`has_capturable_pair`) : sa 5ᵉ paire le ferait gagner par capture, même si l'alignement est incassable.
 3. L'adversaire doit **jouer** la capture. Si c'est sa 5ᵉ paire (il en avait 4), il gagne par capture au test suivant. S'il joue autre chose, le 5 est encore là et gagne au test suivant (étape 1).
 4. On n'accorde jamais la victoire à l'adversaire à 4 paires **avant** qu'il ait joué la capture (test `endgame_opponent_at_four_pairs_wins_by_breaking_capture`).
 
@@ -306,7 +306,7 @@ Mesure du 23/09/2026 sur `main` (`2de71b1`), AMD EPYC 9354P, 2 vCPU, build relea
 
 Lecture : en ouverture (premiers coups de chaque partie), la recherche utilise tout le budget de 450 ms et termine les profondeurs 10 à 12. Ensuite les coups forcés réduisent le branchement et la recherche atteint le plafond `max_depth = 15` bien avant la fin du budget, d'où la moyenne basse. Commande d'audit : `cargo test --release audit_selfplay_depth -- --ignored --nocapture` (30 coups d'une seule partie).
 
-À refaire sur la machine de soutenance : les nœuds/s et donc la profondeur dépendent du CPU. En partie : `cargo run --release --features debug` affiche une ligne par coup sur stderr.
+Les nœuds/s, et donc la profondeur, dépendent du CPU : les mesures sont à refaire sur chaque machine. En partie : `cargo run --release --features debug` affiche une ligne par coup sur stderr.
 
 ### 5.2 Techniques utilisées
 
@@ -319,7 +319,7 @@ Lecture : en ouverture (premiers coups de chaque partie), la recherche utilise t
 | Coup TT avant génération | `minimax.rs` | Une coupure sur le coup TT évite toute la génération |
 | Killers + history | `minimax.rs` | Ordre des coups sans connaissance du jeu |
 | Null-move pruning (R = 2) | `minimax.rs` | Coupe tôt les positions nettement gagnantes |
-| Génération en une passe sur masques de bits | `move_gen.rs`, `lines.rs` | Chaque case candidate sondée une fois pour les deux couleurs, sans `make_move` ; chemin critique de la recherche ≈ 5× plus rapide (#10), à coups identiques |
+| Génération en une passe sur masques de bits | `move_gen.rs`, `lines.rs` | Chaque case candidate sondée une fois pour les deux couleurs, sans `make_move` ; chemin critique de la recherche ≈ 5× plus rapide, à coups identiques |
 | Candidats à distance ≤ 2, coups forcés prioritaires, largeur 10 / 8 | `move_gen.rs` | Branchement de 1 à 10 au lieu de ~300 |
 | Évaluation par lignes en masques de bits, caches incrémentaux | `heuristic/` | Feuille en O(1), mise à jour en 4 lignes par coup calme |
 | Make/undo sur un seul plateau, hash Zobrist incrémental | `board.rs` | Pas de clone par nœud |
@@ -343,7 +343,7 @@ Absent : **pas de parallélisme** (pas de `rayon`). La recherche tourne dans un 
 - **Numéro de génération** : chaque recherche est étiquetée avec la génération courante ; nouvelle partie, undo/redo, chargement ou changement de mode incrémentent la génération. Un résultat d'une ancienne génération est ignoré, mais l'IA est récupérée.
 - **Timer toujours affiché** : pendant une recherche, le panneau affiche le temps écoulé en direct (rafraîchi toutes les ~16 ms) ; sinon la durée du dernier calcul. Couleur verte < 300 ms, orange ≤ 500 ms, rouge au-delà.
 - Suggestions en hotseat : une IA dédiée (profondeur 8, 200 ms), qui ne bloque pas une recherche de l'IA de jeu.
-- **Positions de démonstration** (section *Demo positions*, `gui/demos.rs`, fichiers `positions/*.json` embarqués avec `include_str!`) : un clic charge une position et son mode, la consigne (coup à jouer) reste affichée en haut du panneau. Ordre conseillé pendant la soutenance, avec la partie du document qui l'explique :
+- **Positions de démonstration** (section *Demo positions*, `gui/demos.rs`, fichiers `positions/*.json` embarqués avec `include_str!`) : un clic charge une position et son mode, la consigne (coup à jouer) reste affichée en haut du panneau. Chaque position illustre une partie de ce document :
   1. *Captures: single and multiple* et *X O _ X: no self-capture* → 4.1 ;
   2. *Win by 10 captures* → 4.2 ;
   3. *Endgame capture: breakable five* puis *opponent at 4 pairs* → 4.3 ;
@@ -355,7 +355,7 @@ Absent : **pas de parallélisme** (pas de `rayon`). La recherche tourne dans un 
 
 ---
 
-## 7. Questions probables
+## 7. Questions fréquentes
 
 - **Pourquoi alpha-bêta donne-t-il le même résultat que minimax ?** On ne coupe qu'une branche dont on a prouvé qu'elle ne peut pas modifier la valeur du parent : l'adversaire a déjà une meilleure option ailleurs.
 - **Qu'apporte PVS ?** Si le premier coup est le bon (ce que l'ordre vise), prouver que les autres sont moins bons avec une fenêtre nulle coûte moins cher qu'une recherche complète. On ne paie une re-recherche que si la preuve échoue.

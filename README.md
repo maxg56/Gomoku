@@ -35,7 +35,7 @@ La première compilation prend quelques minutes. Le jeu s'ouvre ensuite sur une 
 
 # Documentation technique
 
-Pour aller plus loin, [`docs/DEFENSE.md`](docs/DEFENSE.md) détaille l'algorithme de recherche, chaque poids de l'évaluation et les algorithmes des règles.
+Pour aller plus loin, [`docs/ALGORITHME.md`](docs/ALGORITHME.md) détaille l'algorithme de recherche, chaque poids de l'évaluation et les algorithmes des règles.
 
 ## Sommaire
 
@@ -102,7 +102,7 @@ Le code des règles est dans `src/board.rs` (pose, captures, hash) et `src/rules
 
 - **Alignement** : 5 pierres consécutives ou plus, horizontalement, verticalement ou en diagonale, sous réserve de la règle de capture en fin de partie.
 - **Captures** : 5 paires capturées (10 pierres) donnent la victoire immédiatement.
-- **Nulle** : le joueur au trait n'a plus aucun coup légal, sans vainqueur. Le test est fait par `Game` après chaque action (coup humain ou de l'IA, annuler / rétablir, chargement), donc une sauvegarde d'une partie nulle se recharge nulle. En pratique, cela veut dire **plateau plein** : la dernière case vide (ordre de lecture) est toujours légale, car un double-trois demande une case vide de chaque côté de la pierre sur deux lignes (voir `docs/DEFENSE.md`, 3.3). Le message indique la raison (« Draw: the board is full »).
+- **Nulle** : le joueur au trait n'a plus aucun coup légal, sans vainqueur. Le test est fait par `Game` après chaque action (coup humain ou de l'IA, annuler / rétablir, chargement), donc une sauvegarde d'une partie nulle se recharge nulle. En pratique, cela veut dire **plateau plein** : la dernière case vide (ordre de lecture) est toujours légale, car un double-trois demande une case vide de chaque côté de la pierre sur deux lignes (voir `docs/ALGORITHME.md`, 3.3). Le message indique la raison (« Draw: the board is full »).
 
 ### Captures
 
@@ -120,7 +120,7 @@ Un alignement de 5 ne gagne que si l'adversaire ne peut pas le casser en captura
 ### Double-trois interdit, double-quatre légal
 
 - Un **free-three** est un trois qui, s'il n'est pas bloqué, devient un quatre ouvert `_XXXX_`. On le détecte avec 4 motifs de 6 cases : `__XXX_`, `_XXX__`, `_X_XX_`, `_XX_X_` (constante `FREE_THREES` dans `src/board.rs`).
-- Un coup est interdit s'il crée **deux free-threes dans deux directions différentes**. Seules les fenêtres de 6 cases **qui contiennent la pierre jouée** sont testées : un free-three déjà présent ailleurs sur la ligne ne compte pas. L'algorithme est détaillé dans [`docs/DEFENSE.md`](docs/DEFENSE.md#3-détection-du-double-trois).
+- Un coup est interdit s'il crée **deux free-threes dans deux directions différentes**. Seules les fenêtres de 6 cases **qui contiennent la pierre jouée** sont testées : un free-three déjà présent ailleurs sur la ligne ne compte pas. L'algorithme est détaillé dans [`docs/ALGORITHME.md`](docs/ALGORITHME.md#3-détection-du-double-trois).
 - **Exception** : un coup qui capture une paire est toujours légal, même s'il forme un double-trois.
 - **Exception** : un coup qui aligne **5 pierres ou plus** est toujours légal, même s'il forme aussi un double-trois. Le sujet ne tranche pas ce cas ; on choisit l'interprétation la plus répandue : la victoire prime. L'interdiction du double-trois empêche de créer une menace imparable, alors qu'un 5 est déjà la fin de la partie. Le 5 reste soumis à la règle de capture en fin de partie. L'IA (génération de coups) applique la même règle : elle joue ce coup pour gagner et le bloque chez l'adversaire.
 - Le sujet n'interdit que le double-trois : **le double-quatre et le quatre-trois sont légaux**.
@@ -129,7 +129,7 @@ Un alignement de 5 ne gagne que si l'adversaire ne peut pas le casser en captura
 
 ## Architecture de l'IA
 
-Le code est dans `src/ai/`. L'explication détaillée, avec tous les poids, est dans [`docs/DEFENSE.md`](docs/DEFENSE.md).
+Le code est dans `src/ai/`. L'explication détaillée, avec tous les poids, est dans [`docs/ALGORITHME.md`](docs/ALGORITHME.md).
 
 | Fichier | Rôle |
 |---|---|
@@ -177,7 +177,7 @@ L'IA ne calcule **jamais dans le thread de l'interface** : chaque recherche part
 - Undo/Redo, mode spectateur, difficulté, règle d'ouverture, mode de jeu, **New Game**, sauvegarde/chargement.
 - **Demo positions** : une position de démonstration par règle, chargée en un clic (voir ci-dessous).
 
-### Positions de démonstration (soutenance)
+### Positions de démonstration
 
 La section **Demo positions** du panneau liste une position par règle à montrer. Un clic charge la position et le mode de jeu adapté (Humain vs Humain pour les règles, Humain vs IA avec l'IA en Blanc pour les blocages). Le nom et la consigne (le coup à jouer) restent affichés en haut du panneau tant que la position est en cours ; la consigne est aussi en info-bulle sur chaque bouton.
 
@@ -259,10 +259,10 @@ cargo test annex_example
 ```
 
 - `src/tests.rs` : plateau, captures, victoires, double-trois, règle de fin de partie, hash Zobrist, coups gagnants et blocages de l'IA.
-- `src/rules_tests.rs` : captures dans les 8 directions (et les 8 à la fois), pas de capture pour 1 ou 3+ pierres, coup joué dans une tenaille sans être capturé, victoire par 10 pierres via de vrais coups, règle de fin de partie dans les 4 directions (incassable, cassable, adversaire à 4 paires), toutes les formes et positions de free-three, formes bloquées, `O_XXX_O`, bords et coins, free-three préexistant ignoré, exception de capture, coup qui aligne 5 et fait un double-trois légal (#38), double-quatre légal, `make_move` / `undo_move` qui restaurent exactement l'état sur des parties aléatoires.
+- `src/rules_tests.rs` : captures dans les 8 directions (et les 8 à la fois), pas de capture pour 1 ou 3+ pierres, coup joué dans une tenaille sans être capturé, victoire par 10 pierres via de vrais coups, règle de fin de partie dans les 4 directions (incassable, cassable, adversaire à 4 paires), toutes les formes et positions de free-three, formes bloquées, `O_XXX_O`, bords et coins, free-three préexistant ignoré, exception de capture, coup qui aligne 5 et fait un double-trois légal, double-quatre légal, `make_move` / `undo_move` qui restaurent exactement l'état sur des parties aléatoires.
 - `src/ai_tests.rs` : propriétés de l'heuristique (symétrie des couleurs, effet du joueur au trait, ordre des formes, double menace > menace simple, captures monotones), coups gagnants et quatres aux deux bouts d'une ligne dans les 4 directions, IA contre joueur aléatoire (l'IA doit gagner toutes les parties), benchmarks 100 coups.
-- `src/ai/heuristic/tests.rs` : antisymétrie, tempo (un trois ouvert vaut plus pour le joueur au trait, quatre au trait = gain), 5 réel au-dessus de toute menace, 5 cassable non gagnant, un quatre ne gagne pas face à un 5 adverse à casser et la 5ᵉ paire bat un 5 incassable (#49), positions tactiques (gain en 1 sur quatre troué, blocage, 5ᵉ paire, quatre-trois).
-- `src/audit_tests.rs` : tests de régression de l'audit (caches exacts après captures sur des parties aléatoires, bords du plateau, #7, double-trois, double-quatre) et deux benchmarks ignorés.
+- `src/ai/heuristic/tests.rs` : antisymétrie, tempo (un trois ouvert vaut plus pour le joueur au trait, quatre au trait = gain), 5 réel au-dessus de toute menace, 5 cassable non gagnant, un quatre ne gagne pas face à un 5 adverse à casser et la 5ᵉ paire bat un 5 incassable, positions tactiques (gain en 1 sur quatre troué, blocage, 5ᵉ paire, quatre-trois).
+- `src/audit_tests.rs` : tests de régression de l'audit (caches exacts après captures sur des parties aléatoires, bords du plateau, double-trois, double-quatre) et deux benchmarks ignorés.
 - Tests d'équivalence : `move_gen.rs` et `lines.rs` vérifient sur des positions aléatoires que le générateur optimisé renvoie **exactement** les mêmes coups, dans le même ordre, que `move_gen_reference.rs`, et que la légalité par masques égale l'implémentation de référence.
 - `src/gui/` a ses propres tests sans affichage : undo/redo, JSON (aller-retour et fichiers invalides), règles d'ouverture et machine à états Swap/Swap2, worker (résultats obsolètes, IA toujours rendue), réglages et pause du spectateur.
 - **Pas de `cargo bench` / criterion** : le crate est un binaire seul. Les benchmarks sont des tests `#[ignore]` qui dépendent de la machine.
@@ -293,7 +293,7 @@ Nouvelle mesure du 24/12/2026 sur un portable (AMD Ryzen 5 7520U), avec `bench_1
 
 Lecture : en ouverture (premiers coups de chaque partie), la recherche utilise tout le budget de 450 ms et termine les profondeurs 10 à 12. Ensuite les coups forcés réduisent le branchement et la recherche atteint le plafond `max_depth = 15` bien avant la fin du budget, d'où la moyenne basse. Commande d'audit : `cargo test --release audit_selfplay_depth -- --ignored --nocapture` (30 coups d'une seule partie).
 
-Le temps par coup est borné par construction : pas de nouvelle profondeur s'il reste moins de 50 ms sur les 450, et une profondeur interrompue est abandonnée. Les chiffres dépendent de la machine : les remesurer sur la machine de soutenance avec la commande ci-dessus. En partie, `cargo run --release --features debug` affiche une ligne par coup sur stderr (`Depth | Time | Nodes | TT hits`).
+Le temps par coup est borné par construction : pas de nouvelle profondeur s'il reste moins de 50 ms sur les 450, et une profondeur interrompue est abandonnée. Les chiffres dépendent de la machine : les remesurer sur la vôtre avec la commande ci-dessus. En partie, `cargo run --release --features debug` affiche une ligne par coup sur stderr (`Depth | Time | Nodes | TT hits`).
 
 ---
 
