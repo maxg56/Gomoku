@@ -48,6 +48,7 @@ Pour aller plus loin, [`docs/DEFENSE.md`](docs/DEFENSE.md) détaille l'algorithm
 - [Tests et CI](#tests-et-ci)
 - [Performances](#performances)
 - [Arborescence](#arborescence)
+- [Licence](#licence)
 
 ---
 
@@ -334,3 +335,7 @@ src/
 ```
 
 `positions/` contient les positions de démonstration (JSON, embarquées à la compilation).
+
+## Licence
+
+Projet distribué sous licence MIT, voir [`LICENSE`](LICENSE).
