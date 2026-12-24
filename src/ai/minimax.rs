@@ -798,9 +798,9 @@ mod tests {
     /// A full-board pattern without five: Black where `(x + 2y) / 2` is even.
     fn full_board() -> Board {
         let mut b = Board::new();
-        for y in 0..BOARD_SIZE {
-            for x in 0..BOARD_SIZE {
-                b.cells[y][x] = if ((x + 2 * y) / 2) % 2 == 0 {
+        for (y, row) in b.cells.iter_mut().enumerate() {
+            for (x, cell) in row.iter_mut().enumerate() {
+                *cell = if ((x + 2 * y) / 2) % 2 == 0 {
                     Cell::Black
                 } else {
                     Cell::White
@@ -866,10 +866,10 @@ mod tests {
         for i in 0..3000 {
             let density = [0.02, 0.1, 0.3, 0.6, 0.9, 0.98][i % 6];
             let mut b = Board::new();
-            for y in 0..BOARD_SIZE {
-                for x in 0..BOARD_SIZE {
+            for row in b.cells.iter_mut() {
+                for cell in row.iter_mut() {
                     if rng.gen_bool(density) {
-                        b.cells[y][x] = if rng.gen_bool(0.5) {
+                        *cell = if rng.gen_bool(0.5) {
                             Cell::Black
                         } else {
                             Cell::White

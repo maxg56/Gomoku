@@ -13,9 +13,7 @@ use crate::rules::*;
 fn audit_far_end_win_detected() {
     let mut b = Board::new();
     b.cells[9][4] = Cell::White; // blocker
-    for i in 5..9 {
-        b.cells[9][i] = Cell::Black;
-    }
+    b.cells[9][5..9].fill(Cell::Black);
     b.turn = Cell::Black;
     let wins = find_winning_moves(&mut b, Cell::Black);
     eprintln!("far-end wins found: {:?}", wins);
@@ -54,9 +52,7 @@ fn audit_broken_four_threat_detected() {
 fn audit_ai_blocks_far_end_closed_four() {
     let mut b = Board::new();
     b.cells[9][4] = Cell::Black; // blocker (black)
-    for i in 5..9 {
-        b.cells[9][i] = Cell::White;
-    }
+    b.cells[9][5..9].fill(Cell::White);
     b.cells[3][3] = Cell::Black;
     b.cells[15][15] = Cell::Black; // filler so move_count parity irrelevant
     b.turn = Cell::Black;
@@ -71,9 +67,7 @@ fn audit_ai_blocks_far_end_closed_four() {
 fn audit_four_three_is_legal() {
     let mut b = Board::new();
     // horizontal: _ X X X . X  → placing at (9,9) makes XXX_X? no; make a plain four: X X X at 6,7,8 + placed at 9 = four
-    for i in 6..9 {
-        b.cells[9][i] = Cell::Black;
-    }
+    b.cells[9][6..9].fill(Cell::Black);
     // vertical open three via placed stone: (9,7),(9,8) + placed (9,9)
     b.cells[7][9] = Cell::Black;
     b.cells[8][9] = Cell::Black;
@@ -89,9 +83,7 @@ fn audit_preexisting_three_counted() {
     // on the same row, plus one real free three created vertically → should be legal.
     let mut b = Board::new();
     // row 9: cols 3,4,5 black, cols 2,6,7 empty ; placed stone at col 9 (gap at 8 empty too)
-    for i in 3..6 {
-        b.cells[9][i] = Cell::Black;
-    }
+    b.cells[9][3..6].fill(Cell::Black);
     // vertical three via placed stone at (9,9): (9,7),(9,8)
     b.cells[7][9] = Cell::Black;
     b.cells[8][9] = Cell::Black;
@@ -105,11 +97,9 @@ fn audit_preexisting_three_counted() {
 #[test]
 fn audit_double_four_forbidden() {
     let mut b = Board::new();
-    for i in 6..9 {
-        b.cells[9][i] = Cell::Black;
-    } // horizontal 3 → 4 with (9,9)
-    for i in 6..9 {
-        b.cells[i][9] = Cell::Black;
+    b.cells[9][6..9].fill(Cell::Black); // horizontal 3 → 4 with (9,9)
+    for row in &mut b.cells[6..9] {
+        row[9] = Cell::Black;
     } // vertical 3 → 4 with (9,9)
     b.turn = Cell::Black;
     let ok = is_valid_move(&b, 9, 9, Cell::Black);
@@ -297,13 +287,9 @@ fn audit_selfplay_depth() {
 fn audit_ai_takes_far_end_win() {
     let mut b = Board::new();
     b.cells[9][4] = Cell::White; // blocker
-    for i in 5..9 {
-        b.cells[9][i] = Cell::Black;
-    } // black closed four, win at (9,9)
-      // white open three elsewhere
-    for i in 5..8 {
-        b.cells[14][i] = Cell::White;
-    }
+    b.cells[9][5..9].fill(Cell::Black); // black closed four, win at (9,9)
+                                        // white open three elsewhere
+    b.cells[14][5..8].fill(Cell::White);
     b.cells[2][2] = Cell::White;
     b.turn = Cell::Black;
     let mut ai = MinimaxAI::new(6, 400);
@@ -317,12 +303,8 @@ fn audit_priority_moves_far_end() {
     use crate::ai::move_gen::get_priority_moves;
     let mut b = Board::new();
     b.cells[9][4] = Cell::White;
-    for i in 5..9 {
-        b.cells[9][i] = Cell::Black;
-    }
-    for i in 5..8 {
-        b.cells[14][i] = Cell::White;
-    }
+    b.cells[9][5..9].fill(Cell::Black);
+    b.cells[14][5..8].fill(Cell::White);
     b.cells[2][2] = Cell::White;
     b.turn = Cell::Black;
     let moves = get_priority_moves(&mut b, Cell::Black);
@@ -354,9 +336,7 @@ fn audit_issue7_threat_moves_see_bottom_of_board() {
     use crate::ai::move_gen::find_threat_moves;
     let mut b = issue7_board_with_many_candidates();
     // white open three on row 14: (4,14) and (8,14) both make a four
-    for i in 5..8 {
-        b.cells[14][i] = Cell::White;
-    }
+    b.cells[14][5..8].fill(Cell::White);
     b.turn = Cell::White;
     assert!(
         b.find_nearby_moves(2).len() > 50,
@@ -373,9 +353,7 @@ fn audit_issue7_priority_moves_defend_bottom_open_three() {
     use crate::ai::move_gen::get_priority_moves;
     let mut b = issue7_board_with_many_candidates();
     // white open three on row 15: black must consider (4,15) / (8,15)
-    for i in 5..8 {
-        b.cells[15][i] = Cell::White;
-    }
+    b.cells[15][5..8].fill(Cell::White);
     b.turn = Cell::Black;
     let moves = get_priority_moves(&mut b, Cell::Black);
     eprintln!("priority moves: {:?}", moves);
@@ -439,12 +417,8 @@ fn audit_ai_misses_far_end_win_when_threat_elsewhere() {
     use crate::ai::move_gen::get_priority_moves;
     let mut b = Board::new();
     b.cells[9][4] = Cell::White;
-    for i in 5..9 {
-        b.cells[9][i] = Cell::Black;
-    } // black closed four, win at (9,9)
-    for i in 5..8 {
-        b.cells[5][i] = Cell::White;
-    } // white open three on row 5 (scanned early)
+    b.cells[9][5..9].fill(Cell::Black); // black closed four, win at (9,9)
+    b.cells[5][5..8].fill(Cell::White); // white open three on row 5 (scanned early)
     b.turn = Cell::Black;
     eprintln!(
         "priority moves: {:?}",
@@ -462,9 +436,7 @@ fn audit_double_three_off_by_one() {
     let mut b = Board::new();
     // row 9: col 3 empty, cols 4,5,6 black, cols 7,8 empty, placed stone at col 9
     // → window starting at xi-6=3 matches [0,1,1,1,0,0] but does NOT contain (9,9)
-    for i in 4..7 {
-        b.cells[9][i] = Cell::Black;
-    }
+    b.cells[9][4..7].fill(Cell::Black);
     // vertical free three created by the placed stone
     b.cells[7][9] = Cell::Black;
     b.cells[8][9] = Cell::Black;

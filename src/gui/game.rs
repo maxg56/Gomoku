@@ -553,10 +553,10 @@ mod tests {
         for round in 0..2000 {
             let mut game = Game::new(OpeningRule::Standard);
             let fill = 0.5 + 0.5 * (round as f64 / 2000.0);
-            for y in 0..BOARD_SIZE {
-                for x in 0..BOARD_SIZE {
+            for row in game.board.cells.iter_mut() {
+                for cell in row.iter_mut() {
                     if rng.gen_bool(fill) {
-                        game.board.cells[y][x] = if rng.gen_bool(0.5) {
+                        *cell = if rng.gen_bool(0.5) {
                             Cell::Black
                         } else {
                             Cell::White

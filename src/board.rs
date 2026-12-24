@@ -57,12 +57,8 @@ fn get_zobrist_table() -> &'static [[[u64; 3]; BOARD_SIZE]; BOARD_SIZE] {
     ZOBRIST_TABLE.get_or_init(|| {
         let mut rng = rand::thread_rng();
         let mut table = Box::new([[[0u64; 3]; BOARD_SIZE]; BOARD_SIZE]);
-        for x in 0..BOARD_SIZE {
-            for y in 0..BOARD_SIZE {
-                for c in 0..3 {
-                    table[x][y][c] = rng.gen();
-                }
-            }
+        for key in table.iter_mut().flatten().flatten() {
+            *key = rng.gen();
         }
         table
     })
@@ -72,12 +68,8 @@ fn get_zobrist_table2() -> &'static [[[u64; 3]; BOARD_SIZE]; BOARD_SIZE] {
     ZOBRIST_TABLE2.get_or_init(|| {
         let mut rng = rand::thread_rng();
         let mut table = Box::new([[[0u64; 3]; BOARD_SIZE]; BOARD_SIZE]);
-        for x in 0..BOARD_SIZE {
-            for y in 0..BOARD_SIZE {
-                for c in 0..3 {
-                    table[x][y][c] = rng.gen();
-                }
-            }
+        for key in table.iter_mut().flatten().flatten() {
+            *key = rng.gen();
         }
         table
     })
@@ -570,8 +562,8 @@ impl Board {
                     (y as i32 + radius).min(BOARD_SIZE as i32 - 1) as usize,
                 );
                 for (uy, seen_row) in seen.iter_mut().enumerate().take(y1 + 1).skip(y0) {
-                    for ux in x0..=x1 {
-                        if self.cells[uy][ux] == Cell::Empty && *seen_row & (1 << ux) == 0 {
+                    for (ux, &cell) in self.cells[uy].iter().enumerate().take(x1 + 1).skip(x0) {
+                        if cell == Cell::Empty && *seen_row & (1 << ux) == 0 {
                             *seen_row |= 1 << ux;
                             list.push(ux, uy);
                         }

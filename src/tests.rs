@@ -8,10 +8,8 @@ fn test_board_creation() {
     assert_eq!(board.turn, Cell::Black);
     assert_eq!(board.black_captures, 0);
     assert_eq!(board.white_captures, 0);
-    for y in 0..BOARD_SIZE {
-        for x in 0..BOARD_SIZE {
-            assert_eq!(board.cells[y][x], Cell::Empty);
-        }
+    for cell in board.cells.iter().flatten() {
+        assert_eq!(*cell, Cell::Empty);
     }
 }
 
@@ -266,9 +264,7 @@ fn double_three_preexisting_free_three_on_same_line_is_legal() {
     // Row 9: `_XXX__` at cols 3..8 already exists; (9,9) only creates the
     // vertical free-three.
     let mut board = Board::new();
-    for i in 4..7 {
-        board.cells[9][i] = Cell::Black;
-    }
+    board.cells[9][4..7].fill(Cell::Black);
     board.cells[7][9] = Cell::Black;
     board.cells[8][9] = Cell::Black;
     assert!(is_valid_move(&board, 9, 9, Cell::Black));
@@ -354,9 +350,7 @@ fn double_three_with_capture_is_legal() {
 /// White breaks the five by playing (7,8).
 fn endgame_five(breakable: bool) -> Board {
     let mut board = Board::new();
-    for i in 5..9 {
-        board.cells[9][i] = Cell::Black;
-    }
+    board.cells[9][5..9].fill(Cell::Black);
     if breakable {
         board.cells[10][7] = Cell::Black;
         board.cells[11][7] = Cell::White;
@@ -385,9 +379,7 @@ fn endgame_long_line_with_capturable_end_wins() {
     // Six in a row where only the end stone (4,9) is capturable: removing it
     // still leaves a five.
     let mut board = Board::new();
-    for i in 4..9 {
-        board.cells[9][i] = Cell::Black;
-    }
+    board.cells[9][4..9].fill(Cell::Black);
     board.cells[10][4] = Cell::Black;
     board.cells[11][4] = Cell::White;
     board.make_move(15, 15, Cell::White);
@@ -420,9 +412,7 @@ fn endgame_capture_that_does_not_break_the_five_loses() {
     // (4,9),(4,10) and (6,9) with the pair (6,9),(6,10). Capturing the end
     // pair (including the last black stone) leaves a five: Black still wins.
     let mut board = Board::new();
-    for i in 5..10 {
-        board.cells[9][i] = Cell::Black;
-    }
+    board.cells[9][5..10].fill(Cell::Black);
     board.cells[10][4] = Cell::Black;
     board.cells[11][4] = Cell::White;
     board.cells[10][6] = Cell::Black;
@@ -457,9 +447,7 @@ fn endgame_opponent_at_four_pairs_must_play_the_capture() {
 /// (9,10), can be captured elsewhere by White playing (12,10).
 fn endgame_five_with_remote_pair(white_pairs: u8) -> Board {
     let mut board = Board::new();
-    for i in 2..6 {
-        board.cells[2][i] = Cell::Black;
-    }
+    board.cells[2][2..6].fill(Cell::Black);
     board.cells[10][10] = Cell::Black;
     board.cells[10][11] = Cell::Black;
     board.cells[10][9] = Cell::White;

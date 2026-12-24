@@ -468,10 +468,10 @@ fn board_ascii(b: &Board) -> String {
     for x in 0..BOARD_SIZE {
         s += &format!("{x:>3}");
     }
-    for y in 0..BOARD_SIZE {
+    for (y, row) in b.cells.iter().enumerate() {
         s += &format!("\n{y:>3}");
-        for x in 0..BOARD_SIZE {
-            s += match b.cells[y][x] {
+        for cell in row {
+            s += match cell {
                 Cell::Black => "  X",
                 Cell::White => "  O",
                 Cell::Empty => "  .",
