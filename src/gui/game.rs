@@ -542,7 +542,7 @@ mod tests {
         assert!(replayed.draw && replayed.winner == Victory::None);
     }
 
-    /// Issue #41: a double-three needs an empty cell on both sides of the
+    /// A double-three needs an empty cell on both sides of the
     /// played stone along two lines, so the last empty cell in reading order
     /// is always legal and "no legal move" can only mean "board full". Checked
     /// on random, dense positions (not necessarily reachable) for both colours.

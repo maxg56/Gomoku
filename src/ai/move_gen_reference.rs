@@ -1,7 +1,7 @@
-//! Original (pre-issue-#10) move generator, kept as a test oracle: the
+//! Original move generator, kept as a test oracle: the
 //! optimised `move_gen` must return exactly the same moves, in the same order.
 //! Behaviour changes are made here too, in the same straightforward
-//! make/undo style (issues #48, #50, #51).
+//! make/undo style.
 
 use super::heuristic;
 use crate::board::*;
@@ -87,7 +87,7 @@ pub fn get_priority_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)
         return breaking;
     }
 
-    // Only the fives / 5th pairs that win at once are exclusive (issue #50).
+    // Only the fives / 5th pairs that win at once are exclusive.
     // A five or a 5th pair is always legal: no legality test for either side.
     let (winning, fives): (Vec<_>, Vec<_>) = fives_and_fifth_pairs(board, player)
         .into_iter()
@@ -104,7 +104,7 @@ pub fn get_priority_moves(board: &mut Board, player: Cell) -> Vec<(usize, usize)
     // Blocks are the opponent's threat cells, but the side to move plays them.
     let mut blocking = fives_and_fifth_pairs(board, opponent);
     blocking.retain(|&(x, y)| is_valid_move(board, x, y, player));
-    // Captures after which a cell no longer completes a five (issue #51).
+    // Captures after which a cell no longer completes a five.
     let opp_fives = scan_candidates(board, opponent, |b, x, y, p| {
         max_line_through(b, x as i32, y as i32, p) >= 5
     });
@@ -178,7 +178,7 @@ fn top_by_tactical_score(
 /// Filter candidates that satisfy `pred` after the move is applied.
 ///
 /// Every nearby cell is examined: truncating `find_nearby_moves` by scan order
-/// silently dropped threats at the bottom of the board (issue #7). To keep a full
+/// silently dropped threats at the bottom of the board. To keep a full
 /// scan cheap, the predicate (make/undo + a few line reads) runs first and the
 /// expensive `is_valid_move` (board clone + double-three scan) only runs on the
 /// handful of cells that pass it.

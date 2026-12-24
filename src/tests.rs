@@ -245,7 +245,7 @@ fn test_victory_fast() {
 }
 
 // ---------------------------------------------------------------------------
-// Forbidden moves (issues #8 and #9)
+// Forbidden moves
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -342,7 +342,7 @@ fn double_three_with_capture_is_legal() {
 }
 
 // ---------------------------------------------------------------------------
-// Endgame capture rule (issue #13)
+// Endgame capture rule
 // ---------------------------------------------------------------------------
 
 /// Black completes row 9, cols 5..9, by playing (9,9). With `breakable`,
@@ -442,7 +442,7 @@ fn endgame_opponent_at_four_pairs_must_play_the_capture() {
     assert_eq!(check_victory(&board), Victory::Win(Cell::White));
 }
 
-/// Issue #37: Black completes an unbreakable five on row 2 (cols 2..6) by
+/// Black completes an unbreakable five on row 2 (cols 2..6) by
 /// playing (6,2), while the black pair (10,10),(11,10), flanked by White at
 /// (9,10), can be captured elsewhere by White playing (12,10).
 fn endgame_five_with_remote_pair(white_pairs: u8) -> Board {

@@ -2,7 +2,7 @@
 //!
 //! Each slot is a 24-byte entry; the table holds TT_SIZE = 1 M slots (≈ 24 MB).
 //! The table is allocated lazily on the first search (`new_search`), so an
-//! AI instance that never searches costs nothing (issue #15).
+//! AI instance that never searches costs nothing.
 //!
 //! Collision detection uses a secondary Zobrist hash (`verify`).
 //! Entries are NOT cleared between moves: reuse across moves and across
@@ -10,8 +10,8 @@
 //! every search, lets new entries replace stale ones first.
 //!
 //! Win / loss scores (`WIN_SCORE - ply from the root`) are stored as a
-//! distance from the node and converted back to the probing node's ply
-//! (issue #53): the same entry is read at other plies, in other iterations
+//! distance from the node and converted back to the probing node's ply:
+//! the same entry is read at other plies, in other iterations
 //! and in later searches, whose roots differ.
 
 use super::minimax::WIN_THRESHOLD;
@@ -107,7 +107,7 @@ impl TTEntry {
 }
 
 pub struct TranspositionTable {
-    /// Empty until the first `new_search` (lazy allocation, issue #15).
+    /// Empty until the first `new_search` (lazy allocation).
     table: Vec<TTEntry>,
     generation: u8,
     pub hits: u64,
@@ -288,7 +288,7 @@ mod tests {
         assert_eq!(tt.lookup(5, 1, 8, i32::MIN, i32::MAX, 0), None);
     }
 
-    /// Issue #53: a win stored at one ply is read back at another ply as the
+    /// A win stored at one ply is read back at another ply as the
     /// same distance from the node, not from the root.
     #[test]
     fn win_scores_are_node_relative() {
@@ -317,7 +317,7 @@ mod tests {
         assert_eq!(tt.lookup(11, 11, 4, i32::MIN, i32::MAX, 8), Some(1_234_567));
     }
 
-    /// Issue #53: bounds are converted before being compared with the window.
+    /// Bounds are converted before being compared with the window.
     #[test]
     fn win_bounds_are_converted_before_the_window_test() {
         use crate::ai::minimax::WIN_SCORE;

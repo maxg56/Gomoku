@@ -113,7 +113,7 @@ fn breakable_five_is_not_a_win() {
     assert!(v < SCORE_FIVE, "a capturable five is not a win yet: {v}");
 }
 
-/// Issue #49: White just completed a breakable five on row 9 (the pair
+/// White just completed a breakable five on row 9 (the pair
 /// (7, 9)-(7, 10) is flanked by Black at (7, 11)); Black has a closed four on
 /// row 15, completed at (7, 15).
 fn breakable_five_against_a_four() -> Board {
@@ -151,7 +151,7 @@ fn own_four_does_not_win_against_a_five_to_break() {
 
 #[test]
 fn fifth_pair_beats_an_unbreakable_five() {
-    // Issue #49 / #37: White has an unbreakable five, but Black has 4 pairs
+    // White has an unbreakable five, but Black has 4 pairs
     // and takes a 5th one at (16, 3).
     let mut b = Board::new();
     place(

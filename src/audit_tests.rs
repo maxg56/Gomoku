@@ -1,4 +1,4 @@
-//! Reproduction tests from the code audit (see GitHub issues #6–#20).
+//! Reproduction tests from the code audit.
 //! Failing tests are `#[ignore]`d with the issue they track; run them with
 //! `cargo test --release audit_ -- --ignored --nocapture`.
 
@@ -93,7 +93,7 @@ fn audit_preexisting_three_counted() {
     assert!(ok, "move creates only ONE new free-three; must be legal");
 }
 
-// 3. Double-four used to be forbidden by is_valid_move (issue #8, fixed)
+// 3. Double-four used to be forbidden by is_valid_move (fixed)
 #[test]
 fn audit_double_four_forbidden() {
     let mut b = Board::new();
@@ -110,7 +110,7 @@ fn audit_double_four_forbidden() {
     );
 }
 
-// 4. Incremental caches must stay exact after a capture (issue #11)
+// 4. Incremental caches must stay exact after a capture
 #[test]
 fn audit_cache_drift_after_capture() {
     let mut b = Board::new();
@@ -164,7 +164,7 @@ fn assert_caches_exact(b: &Board, ctx: &str) {
     assert_eq!(b.threat_cache, threat, "threat_cache drift {ctx}");
 }
 
-// Property test for issue #11: random legal games (biased towards captures)
+// Property test for the caches: random legal games (biased towards captures)
 // played with `make_move_with_caches`; after every move and every undo the
 // incremental caches must equal a full recomputation.
 #[test]
@@ -242,12 +242,12 @@ fn audit_cache_exact_random_games_with_captures() {
     );
 }
 
-// 5. Depth reached in self-play (issue #10): the subject requires depth >= 10
+// 5. Depth reached in self-play: the subject requires depth >= 10
 // with an average below 500 ms per move. Timing-dependent, so it is run
 // manually on an idle machine (release build):
 // `cargo test --release audit_selfplay_depth -- --ignored --nocapture`
 #[test]
-#[ignore = "issue #10: timing benchmark, run manually in release on an idle machine"]
+#[ignore = "timing benchmark, run manually in release on an idle machine"]
 fn audit_selfplay_depth() {
     const TIME_LIMIT_MS: u64 = 450;
     let mut b = Board::new();
@@ -316,13 +316,13 @@ fn audit_priority_moves_far_end() {
     );
 }
 
-// Issue #7: `scan_candidates` used to stop after the first 50 nearby cells (30 for
+// `scan_candidates` used to stop after the first 50 nearby cells (30 for
 // tactical moves) in board scan order, so anything on the lower rows was invisible
 // once ~10 stones were scattered on the board.
 
 /// Scatter stones on rows 2 and 9 so that `find_nearby_moves(2)` returns far more
 /// than 50 cells, all of them scanned before row 14.
-fn issue7_board_with_many_candidates() -> Board {
+fn crowded_board_with_many_candidates() -> Board {
     let mut b = Board::new();
     for x in (0..BOARD_SIZE).step_by(2) {
         b.cells[2][x] = Cell::Black;
@@ -332,9 +332,9 @@ fn issue7_board_with_many_candidates() -> Board {
 }
 
 #[test]
-fn audit_issue7_threat_moves_see_bottom_of_board() {
+fn audit_crowded_board_threat_moves_see_bottom_of_board() {
     use crate::ai::move_gen::find_threat_moves;
-    let mut b = issue7_board_with_many_candidates();
+    let mut b = crowded_board_with_many_candidates();
     // white open three on row 14: (4,14) and (8,14) both make a four
     b.cells[14][5..8].fill(Cell::White);
     b.turn = Cell::White;
@@ -349,9 +349,9 @@ fn audit_issue7_threat_moves_see_bottom_of_board() {
 }
 
 #[test]
-fn audit_issue7_priority_moves_defend_bottom_open_three() {
+fn audit_crowded_board_priority_moves_defend_bottom_open_three() {
     use crate::ai::move_gen::get_priority_moves;
-    let mut b = issue7_board_with_many_candidates();
+    let mut b = crowded_board_with_many_candidates();
     // white open three on row 15: black must consider (4,15) / (8,15)
     b.cells[15][5..8].fill(Cell::White);
     b.turn = Cell::Black;
@@ -368,9 +368,9 @@ fn audit_issue7_priority_moves_defend_bottom_open_three() {
 }
 
 #[test]
-fn audit_issue7_tactical_moves_see_bottom_capture() {
+fn audit_crowded_board_tactical_moves_see_bottom_capture() {
     use crate::ai::move_gen::get_tactical_moves;
-    let mut b = issue7_board_with_many_candidates();
+    let mut b = crowded_board_with_many_candidates();
     // row 16: B W W _  → black captures at (7,16)
     b.cells[16][4] = Cell::Black;
     b.cells[16][5] = Cell::White;
@@ -386,7 +386,7 @@ fn audit_issue7_tactical_moves_see_bottom_capture() {
 }
 
 #[test]
-fn audit_issue7_three_threats_are_ranked_not_scan_ordered() {
+fn audit_crowded_board_three_threats_are_ranked_not_scan_ordered() {
     use crate::ai::move_gen::get_priority_moves;
     let mut b = Board::new();
     // No 4-threat for either side, so get_priority_moves reaches the 3-threat
@@ -430,7 +430,7 @@ fn audit_ai_misses_far_end_win_when_threat_elsewhere() {
     assert_eq!(mv, (9, 9));
 }
 
-// Issue #9 (fixed): free-three windows used to start 6 cells back and miss (x,y).
+// Fixed: free-three windows used to start 6 cells back and miss (x,y).
 #[test]
 fn audit_double_three_off_by_one() {
     let mut b = Board::new();
@@ -469,7 +469,7 @@ fn thread_cpu_ms() -> u64 {
 /// Fixed-depth search speed on a few deterministic openings: independent of
 /// the time limit and of machine load (CPU time is reported too).
 #[test]
-#[ignore = "issue #10: slow benchmark, run manually"]
+#[ignore = "slow benchmark, run manually"]
 fn bench_fixed_depth_nodes_per_second() {
     let openings: [&[(usize, usize)]; 4] = [
         &[(9, 9)],

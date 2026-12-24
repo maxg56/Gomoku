@@ -573,7 +573,7 @@ impl Board {
         }
 
         // Empty list: empty board (play the centre) or full board (no move;
-        // the centre would be an occupied cell, issue #52).
+        // the centre would be an occupied cell).
         if list.is_empty() && self.cells.iter().flatten().all(|&c| c == Cell::Empty) {
             list.push(BOARD_SIZE / 2, BOARD_SIZE / 2);
         }

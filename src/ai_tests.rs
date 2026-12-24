@@ -1,6 +1,6 @@
-//! AI coverage (issue #16): heuristic sanity, winning/threat move detection at
+//! AI coverage: heuristic sanity, winning/threat move detection at
 //! both ends of a line, AI vs random player, the 100-move benchmark and many
-//! complete AI vs AI games (issue #42).
+//! complete AI vs AI games.
 //!
 //! The benchmark and the AI vs AI games are `#[ignore]`d; run them in release mode:
 //! `cargo test --release bench_100_moves_average -- --ignored --nocapture`,
@@ -191,7 +191,7 @@ fn heuristic_captured_pairs_are_monotonic() {
 }
 
 // ---------------------------------------------------------------------------
-// Winning / threat moves at both ends of a line, in every direction (#6)
+// Winning / threat moves at both ends of a line, in every direction
 // ---------------------------------------------------------------------------
 
 const LINE_DIRS: [(i32, i32); 4] = [(1, 0), (0, 1), (1, 1), (1, -1)];
@@ -228,7 +228,7 @@ fn winning_moves_found_at_both_ends_in_every_direction() {
     }
 }
 
-/// Issue #38: a five that also makes a double free-three is legal, so the
+/// A five that also makes a double free-three is legal, so the
 /// generator and the search must play it. The other end of the four is blocked.
 #[test]
 fn ai_plays_five_that_is_also_a_double_three() {
@@ -433,7 +433,7 @@ fn run_100_move_bench() -> BenchStats {
 }
 
 // ---------------------------------------------------------------------------
-// Many complete AI vs AI games (issue #42, release only)
+// Many complete AI vs AI games (release only)
 // ---------------------------------------------------------------------------
 
 const SELFPLAY_GAMES: u64 = 40;
@@ -602,7 +602,7 @@ fn priority_moves_are_legal_for_the_side_to_move() {
     }
 }
 
-/// Issue #50: Black's four at (9,9) makes a five that does not win at once:
+/// Black's four at (9,9) makes a five that does not win at once:
 /// White is at 4 pairs and can capture the black pair (10,3)-(11,3) at
 /// (12,3) as a 5th pair. That five must not hide the defence (12,3).
 fn five_answered_by_fifth_pair() -> Board {
@@ -639,7 +639,7 @@ fn ai_defends_instead_of_playing_a_five_that_loses() {
     assert_eq!(ai.get_best_move(&b), (12, 3));
 }
 
-/// Issue #51: White's closed four (7,7)-(7,10) can only be blocked at (7,11),
+/// White's closed four (7,7)-(7,10) can only be blocked at (7,11),
 /// a double-three for Black (row `_XXX_` with (5,11)-(6,11), diagonal with
 /// (8,12)-(9,13)). Capturing (7,10)-(8,10) at (6,10) breaks the four, and
 /// only before the five: once White has played (7,11), the capture is

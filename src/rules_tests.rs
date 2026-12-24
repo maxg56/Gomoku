@@ -1,4 +1,4 @@
-//! Rule coverage (issue #16): captures, capture victory, endgame capture rule,
+//! Rule coverage: captures, capture victory, endgame capture rule,
 //! double-three edge cases, and exact make/undo restoration.
 //!
 //! Coordinates are `(x, y)` as taken by `make_move`; `cells` is indexed `[y][x]`.
@@ -549,7 +549,7 @@ fn double_four_is_legal_in_every_direction_pair() {
 }
 
 #[test]
-fn five_with_double_three_is_legal_issue_38() {
+fn five_with_double_three_is_legal() {
     // Verified repro: row y=9 x=5..8, (9,7), (9,8), (7,7), (8,8); Black plays
     // (9,9): five horizontally + vertical and diagonal free-threes.
     let mut b = Board::new();

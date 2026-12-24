@@ -187,7 +187,7 @@ pub fn make_move_with_caches(board: &mut Board, x: usize, y: usize, player: Cell
     undo
 }
 
-/// Non-capturing move (the common case in the search, issue #10): only the
+/// Non-capturing move (the common case in the search): only the
 /// played cell changes, so the 4 lines through it and the capturability star
 /// around it are the whole update. Allocation-free.
 fn make_quiet_move_with_caches(board: &mut Board, x: usize, y: usize, player: Cell) -> MoveUndo {

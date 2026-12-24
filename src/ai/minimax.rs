@@ -14,19 +14,19 @@ const ASPIRATION_MAX_DELTA: i32 = 2000;
 const MAX_KILLER_DEPTH: usize = 30;
 const NULL_MOVE_R: i32 = 2;
 /// Nodes at a ply up to this one keep `MAX_CANDIDATES` quiet moves, deeper
-/// nodes `DEEP_CANDIDATES` (issue #10).
+/// nodes `DEEP_CANDIDATES`.
 const FULL_WIDTH_PLIES: i32 = 0;
 const NULL_MOVE_HASH_XOR: u64 = 0x9E3779B97F4A7C15;
 /// XORed into both TT keys when searching for White. Scores are stored from
 /// `ai_player`'s point of view and the evaluation is not antisymmetric, so an
 /// instance used for both colours (hotseat suggestions, self-play) must never
-/// read back an entry written for the other colour (issue #12).
+/// read back an entry written for the other colour.
 const PERSPECTIVE_KEY_WHITE: (u64, u64) = (0xD1B54A32D192ED03, 0x8CB92BA72F3D8DD7);
 
 /// A win reached `ply` moves below the root scores `WIN_SCORE - ply` (a loss
 /// `-(WIN_SCORE - ply)`): faster wins and slower losses are preferred, and the
 /// value does not depend on the iteration depth. The TT stores it relative to
-/// the node instead (issue #53, see `transposition.rs`).
+/// the node instead (see `transposition.rs`).
 pub const WIN_SCORE: i32 = i32::MAX / 2;
 /// Scores at or beyond `±WIN_THRESHOLD` are forced wins / losses. The ply
 /// never exceeds the maximum depth (≤ 30), far below the margin; heuristic
@@ -52,7 +52,7 @@ pub struct MinimaxAI {
     history: [[[i32; BOARD_SIZE]; BOARD_SIZE]; 2],
     /// Set as soon as the time (or node) budget is exceeded. Sticky for the
     /// rest of the search: every node on the path back to the root sees it and
-    /// skips its TT store, so partial results never reach the table (issue #12).
+    /// skips its TT store, so partial results never reach the table.
     aborted: bool,
     /// Optional node budget (tests use it for deterministic aborts).
     node_limit: u64,
@@ -62,7 +62,7 @@ pub struct MinimaxAI {
     /// a node is `iter_depth - depth`, null moves aside).
     iter_depth: i32,
     /// Distance from the root of the node being searched (moves and null
-    /// moves), for the win scores and their TT conversion (issue #53).
+    /// moves), for the win scores and their TT conversion.
     ply: i32,
     pub reached_depth: i32,
     pub last_search_time_ms: u64,
@@ -122,7 +122,7 @@ impl MinimaxAI {
         };
         let moves = get_priority_moves(&mut root, player);
 
-        // Empty only on a full board (issue #52): as soon as the board has an
+        // Empty only on a full board: as soon as the board has an
         // empty cell, some cell within distance 2 of a stone is legal (see
         // `priority_moves_never_empty_on_open_board`), and the empty board
         // gets the centre. There is no legal move to return then.
@@ -385,7 +385,7 @@ impl MinimaxAI {
             searched: 0,
         };
 
-        // Staged move generation (issue #10): the TT move is the best or
+        // Staged move generation: the TT move is the best or
         // cutting move an earlier search found at this very position, i.e. one
         // of the moves `get_priority_moves` returns here, so it is searched
         // before generating the others; a cutoff on it skips move generation.
@@ -411,7 +411,7 @@ impl MinimaxAI {
                 moves.retain(|&m| m != mv);
             }
             if moves.is_empty() && node.searched == 0 {
-                // No legal move only on a full board (issue #52): a draw.
+                // No legal move only on a full board: a draw.
                 return 0;
             }
 
@@ -650,7 +650,7 @@ mod tests {
         assert!(!ai.tt().is_allocated());
     }
 
-    /// Issue #12: a node whose subtree was cut by the time/node budget must
+    /// A node whose subtree was cut by the time/node budget must
     /// not be stored. Iteration `depth` is aborted a few nodes into the first
     /// root child, so no node of that iteration completes; the only nodes with
     /// remaining depth `depth - 1` are the root children, hence none may be in
@@ -687,7 +687,7 @@ mod tests {
         assert_eq!(mv, reference_move);
     }
 
-    /// Issue #49: in quiescence, Black (to move, with a four) facing a
+    /// In quiescence, Black (to move, with a four) facing a
     /// breakable white five must not count on completing its own five, which
     /// loses to the older white one. Breaking the five only delays: White
     /// refills the hole.
@@ -713,7 +713,7 @@ mod tests {
         assert!(v < 0, "Black is lost here, quiescence says {v}");
     }
 
-    /// Issue #12: a single instance used for both colours (hotseat
+    /// A single instance used for both colours (hotseat
     /// suggestions) must give the same answer as a fresh instance.
     #[test]
     fn same_ai_for_black_then_white_is_consistent() {
@@ -748,7 +748,7 @@ mod tests {
         b
     }
 
-    /// Issue #53: a forced win scores `WIN_SCORE - ply` whatever the depth
+    /// A forced win scores `WIN_SCORE - ply` whatever the depth
     /// of the search (it used to be `i32::MAX / 2 + remaining depth`).
     #[test]
     fn win_score_is_distance_from_root() {
@@ -761,7 +761,7 @@ mod tests {
         }
     }
 
-    /// Issue #53: win scores read from the TT (not cleared between searches)
+    /// Win scores read from the TT (not cleared between searches)
     /// must mean the same distance as freshly searched ones. Before the fix,
     /// entries of a depth-9 search came back 4 plies "faster" in a depth-5
     /// search of the same position (and, through transpositions, of a later
@@ -811,7 +811,7 @@ mod tests {
         b
     }
 
-    /// Issue #52: once the board is full, the move generators return nothing
+    /// Once the board is full, the move generators return nothing
     /// (they used to return the occupied centre, which the search then
     /// "played" and undid, emptying (9, 9) in its board) and the node is a
     /// draw. Filling the last cell must score as a draw, not as a loss.
@@ -849,7 +849,7 @@ mod tests {
         assert!(checked >= 4, "only {checked} positions checked");
     }
 
-    /// Issue #52: the move list is never empty while the board has a stone
+    /// The move list is never empty while the board has a stone
     /// and an empty cell, and every move in it is legal. Proof sketch (the
     /// double-three needs two lines where the played stone has an empty cell
     /// on both sides): if (18, 18) holds a stone, the last empty cell in

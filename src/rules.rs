@@ -193,7 +193,7 @@ pub fn is_double_three_move(board: &Board, x: usize, y: usize, player: Cell) -> 
 /// a five). Double-fours (and four-threes) are legal: the subject only forbids
 /// double-threes.
 ///
-/// A move that completes an alignment of 5+ is always legal (issue #38): the
+/// A move that completes an alignment of 5+ is always legal: the
 /// win takes precedence over the double-three ban, whose purpose is to forbid
 /// an unstoppable threat, not a move that already wins.
 ///
@@ -301,7 +301,7 @@ pub fn is_valid_move_reference(board: &Board, x: usize, y: usize, player: Cell) 
     if !captures.is_empty() {
         return true;
     }
-    // A five is always legal (issue #38).
+    // A five is always legal.
     if has_five_through(&test_board, x, y, player) {
         return true;
     }

@@ -113,7 +113,7 @@ fn evaluate_for_mover(
             WIN_NEXT_MOVE
         };
     }
-    // A 5th pair wins at once, even against an unbreakable five (#37).
+    // A 5th pair wins at once, even against an unbreakable five.
     if ps == 4 && capturable[o] > 0 {
         return WIN_NEXT_MOVE;
     }

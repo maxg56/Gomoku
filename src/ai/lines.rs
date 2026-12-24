@@ -1,4 +1,4 @@
-//! Per-node line bitmasks ("bitboards") for fast move probing (issue #10).
+//! Per-node line bitmasks ("bitboards") for fast move probing.
 //!
 //! For each colour and each of the 4 directions, every board line is stored
 //! as a `u32` whose bit `pos + OFFSET` is set when the line holds a stone of
@@ -134,7 +134,7 @@ impl LineMasks {
                 }
             }
         }
-        // Empty board: the centre. Full board: nothing (issue #52).
+        // Empty board: the centre. Full board: nothing.
         if list.is_empty() && occ.iter().all(|&row| row == 0) {
             list.push(BOARD_SIZE / 2, BOARD_SIZE / 2);
         }

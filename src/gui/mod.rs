@@ -498,7 +498,7 @@ mod tests {
         assert_eq!(app.status_message, "White wins by capture (5 pairs)");
     }
 
-    /// Issue #41: the last stone of a full board ends the game in a draw,
+    /// The last stone of a full board ends the game in a draw,
     /// whoever plays it (human click or AI move), in every mode, and the draw
     /// survives a save / load. No AI search is started afterwards.
     #[test]

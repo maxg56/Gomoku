@@ -161,7 +161,7 @@ mod tests {
         }
     }
 
-    /// Issue #41: a drawn game stays drawn after a save / load round trip.
+    /// A drawn game stays drawn after a save / load round trip.
     #[test]
     fn drawn_game_round_trip() {
         let game = Game::replay(OpeningRule::Standard, &full_board_draw_actions()).unwrap();

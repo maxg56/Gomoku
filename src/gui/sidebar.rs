@@ -22,7 +22,7 @@ pub(super) fn coord_name(x: usize, y: usize) -> String {
 }
 
 /// Search score, with forced wins/losses shown as such, with their distance
-/// in plies from the position searched (`WIN_SCORE - ply`, issue #53).
+/// in plies from the position searched (`WIN_SCORE - ply`).
 fn fmt_score(score: i32) -> String {
     let plies = |n: i32| format!("{n} {}", if n == 1 { "ply" } else { "plies" });
     if score >= WIN_THRESHOLD {

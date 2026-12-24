@@ -2,7 +2,7 @@
 //!
 //! Every function here returns exactly what the original generator returned
 //! (same moves, same order — see `move_gen_reference` and its equivalence
-//! tests), but a node now scans its neighbourhood **once** (issue #10):
+//! tests), but a node now scans its neighbourhood **once**:
 //! line bitmasks (`lines::LineMasks`) are built from the board, then for each
 //! nearby cell a `Probe` computes, for both colours and without touching the
 //! board, what `make_move` + line/window reads used to compute. The winning /
@@ -18,8 +18,8 @@ use crate::rules::{check_victory_fast, has_five_around, last_move_in_five, Victo
 /// Quiet candidates kept at a node near the root.
 pub const MAX_CANDIDATES: usize = 10;
 /// Quiet candidates kept deeper in the tree (see `MinimaxAI`): tapering the
-/// width with depth is what makes depth >= 10 affordable in quiet openings
-/// (issue #10). Forcing moves (wins, blocks, 4- and 3-threats) are unaffected.
+/// width with depth is what makes depth >= 10 affordable in quiet openings.
+/// Forcing moves (wins, blocks, 4- and 3-threats) are unaffected.
 pub const DEEP_CANDIDATES: usize = 8;
 /// Number of own 3-threats kept at a node (ranked by tactical score, not scan order).
 const MAX_THREE_THREATS: usize = 5;
@@ -212,7 +212,7 @@ impl NodeScan {
 
     /// Captures of the player to move that remove a stone the opponent needs
     /// for one of its fives: after the capture, at least one of the cells
-    /// that completed a five for the opponent no longer does (issue #51).
+    /// that completed a five for the opponent no longer does.
     /// Appended to `moves` in scan order, skipping moves already there.
     /// Capturing moves are always legal.
     fn push_line_breaking_captures(&self, board: &Board, moves: &mut Vec<(usize, usize)>) {
@@ -299,7 +299,7 @@ pub fn get_priority_moves_with_width(
 
     // Fives and 5th pairs (always legal). Only those that win at once form
     // the exclusive set: a five the opponent can break by a capture, or
-    // answer with a 5th pair, is only a forcing move (issue #50).
+    // answer with a 5th pair, is only a forcing move.
     let fives = scan.collect(player, |p| p.is_win(board, player), |_| true);
     let (winning, fives): (Vec<_>, Vec<_>) = fives
         .into_iter()
@@ -309,8 +309,8 @@ pub fn get_priority_moves_with_width(
     }
 
     // Defend against the opponent's fives and 5th pairs: occupy the cell
-    // (if legal for the side to move) or capture a stone of the line
-    // (issue #51). The side to move's own (non-winning) fives stay candidates.
+    // (if legal for the side to move) or capture a stone of the line.
+    // The side to move's own (non-winning) fives stay candidates.
     let mut blocking = scan.collect(
         opponent,
         |p| p.is_win(board, opponent),
@@ -572,7 +572,7 @@ mod tests {
         );
     }
 
-    /// Issue #38: a five that is also a double-three is legal for both
+    /// A five that is also a double-three is legal for both
     /// generators, as a winning move for Black and a blocking move for White.
     #[test]
     fn five_with_double_three_matches_reference() {
@@ -635,7 +635,7 @@ mod tests {
         );
     }
 
-    /// Issues #50 / #51 on random positions: fives that do not win at once
+    /// On random positions: fives that do not win at once
     /// and captures that break an opponent's five, same moves as the oracle.
     #[test]
     fn non_winning_fives_and_capture_blocks_match_reference() {
